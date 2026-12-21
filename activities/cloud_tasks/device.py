@@ -360,6 +360,68 @@ async def _generate_async(
         ctx.close()
 
 
+def _android_http_adapter(http_bridge: HttpBridge | None, timeout_ms: int):
+    """Android(Chaquopy) 侧给 Java V8 用的同步 HTTP 桥。"""
+    def request(payload_json):
+        try:
+            payload = json.loads(str(payload_json))
+            if http_bridge is not None:
+                result = http_bridge(payload)
+                if asyncio.iscoroutine(result):
+                    result = asyncio.run(result)
+            else:
+                result = _default_shumei_http(payload, timeout_ms / 1000.0)
+        except (ValueError, RequestException, OSError) as exc:
+            result = {'error': str(exc)}
+        return json.dumps(result, ensure_ascii=False, separators=(',', ':'))
+    return request
+
+
+def _generate_android(seed_key: str, *, timeout_ms: int = 15000, http_bridge: HttpBridge | None = None) -> dict[str, Any]:
+    """Android：用 APK 内嵌的 javet V8（MemberBenefitsV8.runShumei）跑同一份数美 SDK。"""
+    from java import jclass
+    wheel_rt = _wheel_runtime_source()
+    fp_src = _pinned_fp_source()
+    seed_int, ua, canvas_url = _account_seed(seed_key)
+    wheel_cfg = {
+        'argv': [],
+        'env': {
+            'COC_USER_AGENT': ua,
+            'COC_PAGE_URL': CLOUD_ENTRY,
+            'COC_NAVIGATOR_PLATFORM': 'Win32',
+            'COC_WHEEL_MIN_LIFETIME_MS': '0',
+            'COC_COOKIE': '',
+        },
+        'host_platform': 'win32',
+        'hardware_concurrency': os.cpu_count() or 8,
+        'random_seed': seed_int,
+        'random_pool': base64.b64encode(secrets.token_bytes(65536)).decode('ascii'),
+        'canvas_data_url': canvas_url,
+        'dfp_cache': '',
+        'edge_context': None,
+        'trace_env': False,
+    }
+    run_cfg = {
+        'userAgent': ua,
+        'pageUrl': CLOUD_ENTRY,
+        'organization': SHUMEI_ORGANIZATION,
+        'appId': SHUMEI_APP_ID,
+        'publicKey': SHUMEI_PUBLIC_KEY,
+        'apiHost': SHUMEI_API_HOST,
+        'timeoutMs': timeout_ms,
+    }
+    raw = jclass('cn.pppyl.lingxiworkspace.MemberBenefitsV8').runShumei(
+        json.dumps(wheel_cfg, ensure_ascii=False, separators=(',', ':')),
+        wheel_rt,
+        _SHUMEI_HARNESS,
+        fp_src,
+        json.dumps(run_cfg, ensure_ascii=False, separators=(',', ':')),
+        _android_http_adapter(http_bridge, timeout_ms),
+        int(max(18000, timeout_ms + 5000)),
+    )
+    return json.loads(str(raw))
+
+
 def generate_device_profile(
     seed_key: str,
     *,
@@ -369,7 +431,10 @@ def generate_device_profile(
     """Generate a genuine B-prefix Shumei device profile inside embedded V8 (no browser)."""
     with _V8_SEMAPHORE:
         try:
-            result = asyncio.run(_generate_async(seed_key, timeout_ms=timeout_ms, http_bridge=http_bridge))
+            if os.environ.get('LINGXI_ANDROID') == '1' and MiniRacer is None:
+                result = _generate_android(seed_key, timeout_ms=timeout_ms, http_bridge=http_bridge)
+            else:
+                result = asyncio.run(_generate_async(seed_key, timeout_ms=timeout_ms, http_bridge=http_bridge))
         except CheckinError:
             raise
         except Exception as error:
