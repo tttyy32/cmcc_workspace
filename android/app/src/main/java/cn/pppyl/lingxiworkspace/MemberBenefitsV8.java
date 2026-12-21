@@ -115,6 +115,24 @@ public final class MemberBenefitsV8 {
         }
     }
 
+    public static String runShumei(
+            String configJson, String runtimeSource, String harnessSource, String sdkSource,
+            String runConfigJson, PyObject callback, int timeoutMs) throws Exception {
+        PythonBridge bridge = new PythonBridge(callback);
+        try (V8Runtime runtime = createRuntime(configJson, bridge)) {
+            runtime.getExecutor(runtimeSource + "\n//# sourceURL=cloud-shumei-env.js").executeVoid();
+            runtime.getExecutor(harnessSource + "\n//# sourceURL=cloud-shumei-harness.js").executeVoid();
+            try (V8ValueGlobalObject global = runtime.getGlobalObject()) {
+                global.set("__CLOUD_FP_SRC", sdkSource);
+                global.set("__CLOUD_RUN_CFG_JSON", runConfigJson);
+            }
+            try (V8ValuePromise promise = runtime.getExecutor(
+                    "__run_cloud_shumei(__CLOUD_FP_SRC,JSON.parse(__CLOUD_RUN_CFG_JSON))").execute()) {
+                return await(runtime, promise, timeoutMs);
+            }
+        }
+    }
+
     public static String runDfp(
             String configJson, String runtimeSource, String dfpRuntimeSource, String sdkSource,
             String dfpConfigJson, String stateJson, PyObject callback, int timeoutMs) throws Exception {
