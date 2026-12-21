@@ -15,6 +15,19 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as CompressionError
 
+# ntpath.isreserved 是 Python 3.13 才加的 API；Python 3.12（Chaquopy 打包的 3.12）上没有，缺了会在读活动清单时 AttributeError。
+if not hasattr(ntpath, 'isreserved'):
+    _RESERVED_DEVICE = re.compile(r'^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)', re.IGNORECASE)
+
+    def _isreserved(name):
+        name = str(name)
+        if not name or name.endswith((' ', '.')):
+            return False
+        base = name.split('\\')[-1].split('/')[-1]
+        return bool(_RESERVED_DEVICE.match(base))
+
+    ntpath.isreserved = _isreserved
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
