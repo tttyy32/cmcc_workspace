@@ -42,7 +42,7 @@ chaquopy {
         buildPython(System.getenv('LINGXI_BUILD_PYTHON') ?: 'python')
         pip {
             install 'Flask==3.1.2'
-            install 'cryptography==50.0.0'
+            install 'cryptography==42.0.8'
             install 'httpx[http2]==0.28.1'
             install 'waitress==3.0.2'
             install 'tzdata==2025.2'
