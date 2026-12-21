@@ -64,10 +64,7 @@ public final class MemberBenefitsV8 {
         ensureV8FlagsConfigured();
         V8Runtime runtime = V8Host.getV8Instance().createV8Runtime();
         try {
-            runtime.setNearHeapLimitCallback((currentHeapLimit, initialHeapLimit) -> {
-                runtime.terminateExecution();
-                return currentHeapLimit + NEAR_HEAP_LIMIT_HEADROOM_BYTES;
-            });
+            // javet-android 3.0.4 无 setNearHeapLimitCallback，堆上限由 V8_FLAGS.setMaxHeapSize 与上面的 terminateExecution 控制
             try (V8ValueGlobalObject global = runtime.getGlobalObject()) {
                 global.bind(bridge);
                 global.set("__member_config_json", configJson);
