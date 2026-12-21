@@ -377,6 +377,31 @@ def _android_http_adapter(http_bridge: HttpBridge | None, timeout_ms: int):
     return request
 
 
+def manual_device_profile() -> dict[str, Any] | None:
+    """备用设备指纹：环境变量或数据目录里的覆盖文件（V8 采集不可用时的回退）。"""
+    from runtime_paths import DATA_DIR
+    token = str(os.environ.get('LINGXI_CLOUD_DEVICE_ID') or '').strip()
+    ua = str(os.environ.get('LINGXI_CLOUD_USER_AGENT') or '').strip()
+    if not token:
+        path = Path(DATA_DIR) / 'cloud-device-override.json'
+        try:
+            data = json.loads(path.read_text('utf-8'))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            token = str(data.get('deviceId') or '').strip()
+            ua = ua or str(data.get('userAgent') or '').strip()
+    if not token:
+        return None
+    profile = {
+        'deviceId': token,
+        'userAgent': ua or DEFAULT_USER_AGENT,
+        'created_at': datetime.now(SHANGHAI).isoformat(),
+        'sdk_sha256': 'manual-override',
+    }
+    return profile if valid_device_profile(profile) else None
+
+
 def _generate_android(seed_key: str, *, timeout_ms: int = 15000, http_bridge: HttpBridge | None = None) -> dict[str, Any]:
     """Android：用 APK 内嵌的 javet V8（MemberBenefitsV8.runShumei）跑同一份数美 SDK。"""
     from java import jclass
@@ -436,8 +461,14 @@ def generate_device_profile(
             else:
                 result = asyncio.run(_generate_async(seed_key, timeout_ms=timeout_ms, http_bridge=http_bridge))
         except CheckinError:
+            fallback = manual_device_profile()
+            if fallback is not None:
+                return fallback
             raise
         except Exception as error:
+            fallback = manual_device_profile()
+            if fallback is not None:
+                return fallback
             raise CheckinError(f'内嵌 V8 采集云盘设备档案失败：{error}', 'DEVICE_CAPTURE_FAILED', 502) from error
     profile = {
         'deviceId': str(result.get('deviceId') or ''),
@@ -446,6 +477,9 @@ def generate_device_profile(
         'sdk_sha256': FP_SDK_SHA256,
     }
     if not valid_device_profile(profile):
+        fallback = manual_device_profile()
+        if fallback is not None:
+            return fallback
         raise CheckinError(
             '数美 SDK 未返回有效的 B 开头设备标识，请稍后重试。',
             'DEVICE_CAPTURE_INVALID',
