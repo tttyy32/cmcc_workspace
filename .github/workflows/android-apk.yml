@@ -65,7 +65,7 @@ jobs:
           printf '%s' "$KEYSTORE_B64" | base64 -d > "$dir/android-release.keystore"
           printf '%s' "$KEYSTORE_PASSWORD" > "$dir/android-release-password.txt"
           chmod 600 "$dir/android-release.keystore" "$dir/android-release-password.txt"
-          keytool -list -v -keystore "$dir/android-release.keystore" -storepass "$KEYSTORE_PASSWORD" | grep -E "Alias name|SHA256:" || true
+          keytool -list -v -keystore "$dir/android-release.keystore" -storepass "$KEYSTORE_PASSWORD" | grep -E "Alias name|SHA256:"
 
       - name: 打包 APK
         env:
