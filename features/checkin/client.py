@@ -13,7 +13,7 @@ import re
 import time
 from urllib.parse import urljoin, urlsplit
 
-from workspace.http_transport import requests
+from workspace.http_transport import RequestException, requests
 
 from recharge.cmcc import APP_UA, SHANGHAI, parse_server_time
 
@@ -140,7 +140,19 @@ class CheckinClient:
     def _follow(client, url, *, source):
         url = _official_url(url, source=source)
         for _ in range(10):
-            response = client.get(url, timeout=(10, 20), allow_redirects=False)
+            response = None
+            for attempt in (0, 1):
+                try:
+                    response = client.get(url, timeout=(10, 20), allow_redirects=False)
+                except RequestException:
+                    if attempt == 1:
+                        raise
+                    time.sleep(0.6)
+                    continue
+                if response.status_code in {502, 503, 504} and attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                break
             if response.status_code in {301, 302, 303, 307, 308}:
                 url = _official_url(response.headers.get('location', ''), url,
                                     source=f'{source} HTTP {response.status_code}')
