@@ -60,8 +60,9 @@ class PartnerQr:
                 except ValueError as error:raise CheckinError('官方淘宝登录配置已变化。','PARTNER_QR_FORMAT') from error
             self.form=assigned('viewData')['loginFormData']
             self.apis=assigned('viewConfig')['api']
-            self.client.headers.update({'Referer':page.url,'X-Requested-With':'XMLHttpRequest'})
-            result=json_reply(self._request('GET',urljoin(page.url,self.apis['getQRCodeApi']),params=self.form))
+            page_url=str(page.url)
+            self.client.headers.update({'Referer':page_url,'X-Requested-With':'XMLHttpRequest'})
+            result=json_reply(self._request('GET',urljoin(page_url,self.apis['getQRCodeApi']),params=self.form))
             data=taobao_data(result)
             if not data.get('codeContent') or not all(key in data for key in ('t','ck')):
                 raise CheckinError('淘宝暂未允许生成二维码，请完成官方要求的验证。','VERIFICATION_REQUIRED',409)
