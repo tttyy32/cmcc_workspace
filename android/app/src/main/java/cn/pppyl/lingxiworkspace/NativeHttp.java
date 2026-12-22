@@ -22,7 +22,12 @@ public final class NativeHttp {
             builder.addHeader(pair.getString(0), pair.getString(1));
         }
         RequestBody payload = (method.equals("GET") || method.equals("HEAD")) ? null : RequestBody.create(body, null);
-        return new Result(client.newCall(builder.method(method, payload).build()).execute());
+        try {
+            return new Result(client.newCall(builder.method(method, payload).build()).execute());
+        } catch (IOException failure) {
+            android.util.Log.w("LingxiHttp", "ERR " + method + " " + url + " http2=" + http2 + " -> " + failure, failure);
+            throw failure;
+        }
     }
     public static final class Result {
         private final Response response;
