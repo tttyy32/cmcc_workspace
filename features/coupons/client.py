@@ -180,7 +180,12 @@ class CouponClient:
     def _fetch_wallet_token(self, snapshot):
         """向官方 getBigNetToken 换卡券认证令牌；系统异常时换入口/短暂重试。"""
         entries = [self.entry]
-        for url in (self.WALLET_OFFICIAL_APP_ENTRY, self.WALLET_CHANNEL_ENTRY):
+        for url in (
+            'https://touch.10086.cn/i/mobile/mycoupons.html?c=11&e=99&channelId=P00000122011&yx=1334312058',
+            'https://touch.10086.cn/i/mobile/mycoupons.html?c=11&e=99&channelId=P00000122011',
+            self.WALLET_OFFICIAL_APP_ENTRY,
+            self.WALLET_CHANNEL_ENTRY,
+        ):
             if url not in entries:
                 entries.append(url)
         code = token = raw = None
@@ -278,7 +283,8 @@ class CouponClient:
                     or snapshot.get('id') and latest.get('id') != snapshot['id']):
                 raise CouponError('账号已退出或已切换，本次卡券查询已停止。', 'APP_CREDENTIALS_CHANGED', 409)
         client = self.session_factory()
-        client.headers.update({'User-Agent':APP_UA,'Referer':self.entry,'Origin':ORIGIN})
+        client.headers.update({'User-Agent':APP_UA,'Referer':self.entry,'Origin':ORIGIN,
+                               'X-Requested-With':'com.greenpoint.android.mc10086.activity'})
         app_recovered = False
         def authenticate():
             nonlocal app_recovered
