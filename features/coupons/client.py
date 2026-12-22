@@ -221,6 +221,14 @@ class CouponClient:
                         detail = '：' + raw[key].strip()[:120]
                         break
             trail = getattr(self, 'last_token_trail', None)
+            try:
+                from runtime_paths import DATA_DIR
+                (DATA_DIR / 'coupon-token-debug.json').write_text(json.dumps({
+                    'at': datetime.now().isoformat(), 'code': code, 'raw': raw,
+                    'trail': trail, 'entry': self.entry,
+                }, ensure_ascii=False, default=str)[:8000], 'utf-8')
+            except Exception:
+                pass
             suffix = ('；尝试记录：' + ' / '.join(trail)) if trail else ''
             raise CouponError('官方卡券认证服务暂不可用（'+code+'）'+detail+suffix+'，请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
         if code != '000000' or not token:
