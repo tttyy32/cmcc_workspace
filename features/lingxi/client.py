@@ -39,7 +39,12 @@ def verify_token(token: str) -> None:
         except ValueError as exc:
             raise LingxiError("登录验证服务返回格式不正确。") from exc
         if not isinstance(value, dict) or str(value.get("rtnCode")) != "0":
-            raise LingxiError("灵犀登录态未通过验证，请重新使用手机号和验证码登录。", authentication=True)
+            detail = ""
+            if isinstance(value, dict):
+                bits = [f"{k}={str(value.get(k))[:60]}" for k in ("rtnCode", "rtnMsg", "rtnDesc", "msg") if value.get(k) not in (None, "")]
+                if bits:
+                    detail = "（" + "；".join(bits) + "）"
+            raise LingxiError("灵犀登录态未通过验证，请重新使用手机号和验证码登录。" + detail, authentication=True)
 
 
 def cookie_parameters(value: str) -> dict[str, str]:
