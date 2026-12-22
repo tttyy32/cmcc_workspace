@@ -138,7 +138,7 @@ class TargetVisits:
                 if response.status_code != 200:
                     raise CheckinError('全球通认证未完成。', 'GIFT_LOGIN_REQUIRED', 401)
                 fresh_profile = self._profile(client, snapshot)
-                return {'entry': response.url, 'identity_created_at': issued, 'identity_source': 'app',
+                return {'entry': str(response.url), 'identity_created_at': issued, 'identity_source': 'app',
                         'phone_verified': True}
             with self.star.sessions.account_lock(login_id):
                 # Share the authentication lock with Star Day so concurrent
