@@ -82,7 +82,7 @@ jobs:
       - name: 发布到 Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.1.0-android7
+          TAG: v2.1.0-android8
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.1.0 Android arm64 (fix2: 云盘任务 V8)" --notes "新增 Android 内嵌 V8 跑数美 SDK，修复「移动云盘任务」提示缺少 py_mini_racer。签名与上一版相同，可直接覆盖安装。"
           gh release upload "$TAG" release/*.apk SHA256SUMS.txt --clobber
