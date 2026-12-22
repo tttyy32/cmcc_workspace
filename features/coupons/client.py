@@ -173,9 +173,34 @@ class CouponClient:
             raise CouponError('卡券服务响应格式异常。', 'UPSTREAM_FORMAT')
         return value
 
+    WALLET_CHANNEL_ENTRY = 'https://touch.10086.cn/i/mobile/mycoupons.html?channelId=P00000004912'
+
+    def _fetch_wallet_token(self, snapshot):
+        """向官方 getBigNetToken 换卡券认证令牌；系统异常时换入口/短暂重试。"""
+        entries = [self.entry]
+        if 'channelId=' not in self.entry:
+            entries.append(self.WALLET_CHANNEL_ENTRY)
+        code = token = raw = None
+        used = self.entry
+        for url in entries:
+            for attempt in (0, 1):
+                code, token, raw = fetch_big_net_token(
+                    self.app_factory(snapshot), source_id='019020', url=url, phone=snapshot['phone'])
+                used = url
+                if code not in self.TRANSIENT_CODES:
+                    break
+                if attempt == 0:
+                    time.sleep(1.2)
+            if code not in self.TRANSIENT_CODES:
+                break
+        return code, token, raw, used
+    TRANSIENT_CODES = ('000001', '999996', '999997')
+
     def _authenticate(self,client,snapshot,current):
-        code, token, raw = fetch_big_net_token(self.app_factory(snapshot),
-            source_id='019020', url=self.entry, phone=snapshot['phone'])
+        code, token, raw, used = self._fetch_wallet_token(snapshot)
+        if code == '000000' and used != self.entry:
+            self.entry = used
+            client.headers['Referer'] = used
         if code == '410000':
             error = CouponError('APP 会话已超时（410000），请重新验证账号。', 'APP_SESSION_EXPIRED', 401)
             error.credential_revision = snapshot.get('credential_revision')
