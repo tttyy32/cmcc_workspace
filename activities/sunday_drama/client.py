@@ -123,7 +123,7 @@ class DramaClient:
         sunday = (today.date()-timedelta(days=today.weekday())).isoformat() if today.weekday() == 6 else ''
         if previous.get('auth_tag') != tag or sunday and previous.get('sunday') != sunday:
             page = self.auth._follow(session, ENTRY, source='追剧活动入口')
-            if urlsplit(page.url).path != '/qwhdhub/diy-client/' + ACTIVITY:
+            if urlsplit(str(page.url)).path != '/qwhdhub/diy-client/' + ACTIVITY:
                 raise CheckinError('官方活动入口暂不可用，请稍后重新查询。', 'ENTRY_UNAVAILABLE', 409)
             current_token = next((c.value for c in session.cookies.jar if c.name == 'QWHD_SESSION_TOKEN'), '')
             if not current_token:
@@ -238,7 +238,7 @@ class DramaClient:
             # The already authenticated QQT session visits the actual landing
             # page; do not consume a fresh SSO ticket for a valid identity.
             response = self.visit_global()
-            visited = response.url
+            visited = str(response.url)
             remember_destination(visited)
         for _ in range(5):
             if response.status_code not in {301, 302, 303, 307, 308}:
