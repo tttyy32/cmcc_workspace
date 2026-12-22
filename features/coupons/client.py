@@ -7,6 +7,7 @@ import base64
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import hashlib
+import hmac
 import json
 import re
 import time
@@ -260,6 +261,40 @@ class CouponClient:
             raise CouponError('卡券认证暂未完成，请稍后重试。', 'SSO_FAILED')
         return {}
 
+
+    def _h5_identity(self, client, snapshot):
+        """官方 APP 2026-12 起的卡券 H5 初始化：用共享 APP 会话的 UID 调 initMessage 拿 msgId。"""
+        cookie = snapshot.get('cookie', '')
+        match = re.search(r'(?:^|;\s*)UID=([^;\s]+)', cookie)
+        uid = match.group(1).strip() if match else ''
+        if not uid:
+            raise CouponError('共享 APP 登录缺少 UID，无法初始化卡券会话。', 'APP_TOKEN_FAILED')
+        profile = snapshot.get('profile') if isinstance(snapshot.get('profile'), dict) else {}
+        province = str(profile.get('provinceCode') or '')
+        city = str(profile.get('cityCode') or '')
+        sign = hmac.new(b'', ('B3A128FA' + uid + 'B3A128FA').encode(), hashlib.md5).hexdigest()
+        device = {'sb': 'Xiaomi', 'sn': '2210132C', 'osType': 'android',
+                  'packageName': 'com.greenpoint.android.mc10086.activity', 'imei': '',
+                  'loginProvince': province, 'loginCity': city}
+        data = _cbc_encrypt(json.dumps(
+            {'UID': uid, 'sign': sign, 'deviceInfo': device}, ensure_ascii=False, separators=(',', ':')))
+        response = client.post(ORIGIN + '/i/v1/cust/initMessage?' + str(int(time.time() * 1000)),
+                               json={'data': data, 'channel': '12'}, timeout=(10, 25), allow_redirects=False)
+        value = self._json(response)
+        out = (value.get('data') or {}).get('outParam') if isinstance(value.get('data'), dict) else None
+        msg_id = ''
+        if isinstance(out, str):
+            try:
+                text = base64.b64decode(out).decode('utf-8', 'ignore').strip()
+                inner = json.loads(text) if text.startswith('{') else json.loads(_cbc_decrypt(text))
+                msg_id = str(inner.get('msgId') or '')
+            except Exception as error:
+                raise CouponError('卡券初始化响应无法解析。', 'UPSTREAM_FORMAT') from error
+        if not msg_id:
+            raise CouponError('官方未返回卡券初始化票据。', 'UPSTREAM_FORMAT')
+        number = str(snapshot.get('phone') or '')
+        return {'number': number, 'login_type': '0', 'province': province, 'msg_id': msg_id, 'h5': True}
+
     def _identity(self,client,phone):
         data = _unpack(self._json(client.get(ORIGIN+'/i/v1/auth/loginfo',timeout=(10,20),allow_redirects=False)))
         if str(data.get('userType')) == '2':
@@ -302,6 +337,15 @@ class CouponClient:
                 client.cookies.clear()
                 return self._authenticate(client,self.credentials_provider(),current)
         try:
+            h5_identity = None
+            try:
+                h5_identity = self._h5_identity(client, snapshot)
+            except Exception as h5_error:
+                self.last_h5_error = f'{type(h5_error).__name__}: {h5_error}'
+            if h5_identity is not None:
+                current()
+                yield client, h5_identity, current
+                return
             if self.credential_cache is None:
                 authenticate()
             else:
@@ -341,11 +385,13 @@ class CouponClient:
                         dict(status=status, sortType=order, qryType=source, page=page-1)
                         for status, order in [('10', '3'), ('4,5,11,22', '4')] for source in ('0', '1')]
                     items, raw_items, total, more = [], [], 0, False
+                    phone_segment = (base64.b64encode(_cbc_encrypt(number).encode()).decode()
+                                     if user.get('h5') else number)
                     for query in queries:
                         current()
                         body = {'loginNo': number, 'loginType': user['login_type'], 'channelId': '11',
                                 'provCode': user['province'], 'busiType': '', 'pcardPasswd': '', **query}
-                        response = client.post(ORIGIN+'/i/v1/cust/pcardAndGiftQry/'+number,
+                        response = client.post(ORIGIN+'/i/v1/cust/pcardAndGiftQry/'+phone_segment,
                             json=_payload(body, user['msg_id']), timeout=(10, 25), allow_redirects=False)
                         data = _unpack(self._json(response), gcm=True)
                         groups = data.get('busiData')
