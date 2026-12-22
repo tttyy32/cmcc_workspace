@@ -493,7 +493,8 @@ class KoulingScheduler:
                     )
         except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
             if not isinstance(error, CheckinError):
-                error = CheckinError('官方口令数据未完整返回，请刷新核对。', 'UPSTREAM_FORMAT')
+                detail = f'{type(error).__name__}: {str(error)[:160]}'
+                error = CheckinError(f'官方口令数据未完整返回，请刷新核对。（{detail}）', 'UPSTREAM_FORMAT')
             self._record(login_id, 'error', str(error), code=error.code)
         finally:
             with self.lock:
@@ -831,7 +832,8 @@ class KoulingScheduler:
 
         except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
             if not isinstance(error, CheckinError):
-                error = CheckinError('官方数据未完整返回，请刷新核对。', 'UPSTREAM_FORMAT')
+                detail = f'{type(error).__name__}: {str(error)[:160]}'
+                error = CheckinError(f'官方数据未完整返回，请刷新核对。（{detail}）', 'UPSTREAM_FORMAT')
             if self.data['pending'].get(login_id) and not getattr(error, 'definitive_rejection', False):
                 error.uncertain = True
             if not error.uncertain:
