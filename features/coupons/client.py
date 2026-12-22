@@ -174,14 +174,18 @@ class CouponClient:
         return value
 
     WALLET_CHANNEL_ENTRY = 'https://touch.10086.cn/i/mobile/mycoupons.html?channelId=P00000004912'
+    # 中国移动官方 APP 里「我的卡券」使用的入口 URL（取自官方包 libdatajar 字符串）
+    WALLET_OFFICIAL_APP_ENTRY = 'https://touch.10086.cn/i/mobile/mycoupons.html?c=11&e=99'
 
     def _fetch_wallet_token(self, snapshot):
         """向官方 getBigNetToken 换卡券认证令牌；系统异常时换入口/短暂重试。"""
         entries = [self.entry]
-        if 'channelId=' not in self.entry:
-            entries.append(self.WALLET_CHANNEL_ENTRY)
+        for url in (self.WALLET_OFFICIAL_APP_ENTRY, self.WALLET_CHANNEL_ENTRY):
+            if url not in entries:
+                entries.append(url)
         code = token = raw = None
         used = self.entry
+        trail = []
         for url in entries:
             for attempt in (0, 1):
                 code, token, raw = fetch_big_net_token(
@@ -191,8 +195,10 @@ class CouponClient:
                     break
                 if attempt == 0:
                     time.sleep(1.2)
+            trail.append(f'{url} -> {code}')
             if code not in self.TRANSIENT_CODES:
                 break
+        self.last_token_trail = trail
         return code, token, raw, used
     TRANSIENT_CODES = ('000001', '999996', '999997')
 
@@ -214,7 +220,9 @@ class CouponClient:
                     if isinstance(raw.get(key), str) and raw[key].strip():
                         detail = '：' + raw[key].strip()[:120]
                         break
-            raise CouponError('官方卡券认证服务暂不可用（'+code+'）'+detail+'，请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
+            trail = getattr(self, 'last_token_trail', None)
+            suffix = ('；尝试记录：' + ' / '.join(trail)) if trail else ''
+            raise CouponError('官方卡券认证服务暂不可用（'+code+'）'+detail+suffix+'，请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
         if code != '000000' or not token:
             detail = ''
             if isinstance(raw, dict):
