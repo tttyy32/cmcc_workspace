@@ -174,7 +174,7 @@ class CouponClient:
         return value
 
     def _authenticate(self,client,snapshot,current):
-        code, token, _ = fetch_big_net_token(self.app_factory(snapshot),
+        code, token, raw = fetch_big_net_token(self.app_factory(snapshot),
             source_id='019020', url=self.entry, phone=snapshot['phone'])
         if code == '410000':
             error = CouponError('APP 会话已超时（410000），请重新验证账号。', 'APP_SESSION_EXPIRED', 401)
@@ -183,9 +183,21 @@ class CouponClient:
         if code in ('400007', '420000'):
             raise CouponError('APP 登录已过期，请在账号管理重新登录。', 'APP_LOGIN_REQUIRED', 401)
         if code in ('000001','999996','999997'):
-            raise CouponError('官方卡券认证服务暂不可用（'+code+'），请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
+            detail = ''
+            if isinstance(raw, dict):
+                for key in ('retMsg', 'retInfo', 'retDesc', 'msg'):
+                    if isinstance(raw.get(key), str) and raw[key].strip():
+                        detail = '：' + raw[key].strip()[:120]
+                        break
+            raise CouponError('官方卡券认证服务暂不可用（'+code+'）'+detail+'，请查看官方公告后稍后重试。','UPSTREAM_UNAVAILABLE',503)
         if code != '000000' or not token:
-            raise CouponError('APP 未返回卡券认证令牌，请校验共享账号后重试。', 'APP_TOKEN_FAILED')
+            detail = ''
+            if isinstance(raw, dict):
+                for key in ('retMsg', 'retInfo', 'retDesc', 'msg'):
+                    if isinstance(raw.get(key), str) and raw[key].strip():
+                        detail = '（' + raw[key].strip()[:120] + '）'
+                        break
+            raise CouponError('APP 未返回卡券认证令牌'+detail+'，请校验共享账号后重试。', 'APP_TOKEN_FAILED')
         current()
         response = client.get(ORIGIN+'/i/v1/auth/getArtifact2', params={
             'channelID': '12014', 'backUrl': self.entry, 'token': token,
