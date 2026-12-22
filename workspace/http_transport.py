@@ -44,7 +44,7 @@ else:
                     request.method, str(request.url), json.dumps(list(request.headers.multi_items())),
                     request.read(), self.http2, int(timeout.get('connect') or 10), int(timeout.get('read') or 30))
             except jclass('java.io.IOException') as error:
-                raise httpx.ConnectError('Android network connection failed', request=request) from error
+                raise httpx.ConnectError(f'Android network connection failed: {error}', request=request) from error
             return httpx.Response(result.status(), headers=json.loads(str(result.headers())), stream=NativeBody(result))
 
     class Cookies(httpx.Cookies):
