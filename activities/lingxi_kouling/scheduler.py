@@ -482,6 +482,8 @@ class KoulingScheduler:
             with self.client_factory(login_id).connect() as client:
                 raw = client.observe(refresh_config=True)
                 resolution = self._store_observation(login_id, raw, stamp)
+                if not resolution or resolution.get('outcome') not in ('won', 'terminal'):
+                    self._record(login_id, 'completed', f'已刷新当期口令状态：{STATES.get(raw["code"], raw["code"])}。')
                 self._emit_resolution_record(login_id, resolution)
                 if resolution and resolution['outcome'] in ('won', 'terminal'):
                     today = self.now().date().isoformat()
@@ -491,7 +493,7 @@ class KoulingScheduler:
                             {'date': today, 'complete': True, 'code': raw['code']},
                         )
                     )
-        except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
+        except Exception as error:
             if not isinstance(error, CheckinError):
                 detail = f'{type(error).__name__}: {str(error)[:160]}'
                 error = CheckinError(f'官方口令数据未完整返回，请刷新核对。（{detail}）', 'UPSTREAM_FORMAT')
@@ -568,7 +570,7 @@ class KoulingScheduler:
                             },
                         )
                     )
-        except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
+        except Exception as error:
             if not isinstance(error, CheckinError):
                 error = CheckinError('提前取词失败，请稍后重试。', 'UPSTREAM_FORMAT')
             self._record(login_id, 'error', str(error), code=error.code)
@@ -830,7 +832,7 @@ class KoulingScheduler:
                     today=today,
                 )
 
-        except (CheckinError, RequestException, KeyError, TypeError, ValueError) as error:
+        except Exception as error:
             if not isinstance(error, CheckinError):
                 detail = f'{type(error).__name__}: {str(error)[:160]}'
                 error = CheckinError(f'官方数据未完整返回，请刷新核对。（{detail}）', 'UPSTREAM_FORMAT')
