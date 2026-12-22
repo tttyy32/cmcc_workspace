@@ -245,7 +245,7 @@ class KoulingClient:
         previous = self.load_route() or {}
         if previous.get('auth_tag') != tag:
             page = self.auth._follow(session, ENTRY, source='灵犀口令活动入口')
-            if urlsplit(page.url).path != '/qwhdhub/diy-client/' + ACTIVITY:
+            if urlsplit(str(page.url)).path != '/qwhdhub/diy-client/' + ACTIVITY:
                 raise CheckinError('官方口令活动入口暂不可用，请稍后重新查询。', 'ENTRY_UNAVAILABLE', 409)
             current_token = next((c.value for c in session.cookies.jar if c.name == 'QWHD_SESSION_TOKEN'), '')
             if not current_token:
