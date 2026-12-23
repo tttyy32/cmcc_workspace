@@ -10,6 +10,7 @@ import base64
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 import hashlib
+import json
 import re
 from urllib.parse import urlsplit
 
@@ -461,6 +462,14 @@ class CloudFileClient:
             or (result.get('code') == '0' and isinstance(nested, dict) and nested.get('resultCode') in ('0', '0000'))
         )
         if not legacy and not modern:
+            try:
+                from runtime_paths import DATA_DIR
+                (DATA_DIR / 'cloud-share-debug.json').write_text(json.dumps(
+                    {'at': datetime.now().isoformat(), 'stage': stage, 'kind': 'old',
+                     'status': response.status_code, 'body': json.dumps(result, ensure_ascii=False)[:4000]},
+                    ensure_ascii=False), 'utf-8')
+            except Exception:
+                pass
             raise CheckinError(f'{stage}未获官方成功确认，未重复分享。', 'UPSTREAM_REJECTED', 409)
         return result.get('data')
 
@@ -524,6 +533,67 @@ class CloudFileClient:
         valid_identifier(row.get('linkID'), '面板当日分享编号')
         return row
 
+    MODERN_SHARE_URL = 'https://yun.139.com/orchestration/personalCloud-rebuild/outlink/v1.0/getOutLink'
+
+    def _share_request_modern(self, file_id: str, name: str, stage: str):
+        """按官方新版网页(yun.139.com/shareweb)入口创建分享（参考已验证脚本）。"""
+        authorization = self.session.headers.get('Authorization', '')
+        if not authorization:
+            raise CheckinError('云盘分享缺少真实会话，未发起分享。', 'CLOUD_LOGIN_REQUIRED', 401)
+        headers = {
+            'Authorization': authorization,
+            'x-yun-api-version': 'v1',
+            'x-yun-app-channel': '10000023',
+            'x-yun-client-info': '||9|12.5.4|Chrome|143.0.7499.146|codextestshare||Windows 10||zh-CN|||Q2hyb21l||',
+            'x-yun-module-type': '100',
+            'x-yun-svc-type': '1',
+            'x-SvcType': '1',
+            'x-yun-channel-source': '10000023',
+            'x-huawei-channelSrc': '10000023',
+            'Content-Type': 'application/json;charset=UTF-8',
+            'CMS-DEVICE': 'default',
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+            'Referer': 'https://yun.139.com/shareweb/',
+            'Origin': 'https://yun.139.com',
+        }
+        payload = {'getOutLinkReq': {
+            'subLinkType': 0, 'encrypt': 1,
+            'coIDLst': [file_id], 'caIDLst': [],
+            'pubType': 1, 'dedicatedName': name,
+            'period': 1, 'periodUnit': 1,
+            'viewerLst': [],
+            'extInfo': {'isWatermark': 0, 'shareChannel': '3001'},
+            'commonAccountInfo': {'account': self.account, 'accountType': 1},
+        }}
+        try:
+            response = self.session.post(self.MODERN_SHARE_URL, json=payload, headers=headers,
+                                         timeout=(10, 25), allow_redirects=False)
+            body_text = response.text[:4000]
+        except RequestException as error:
+            raise CheckinError(f'{stage}新接口连接中断，未重复分享。', 'RESULT_UNCERTAIN', 502, uncertain=True) from error
+        try:
+            from runtime_paths import DATA_DIR
+            (DATA_DIR / 'cloud-share-debug.json').write_text(json.dumps(
+                {'at': datetime.now().isoformat(), 'stage': stage, 'kind': 'modern',
+                 'status': response.status_code, 'body': body_text}, ensure_ascii=False), 'utf-8')
+        except Exception:
+            pass
+        if response.status_code != 200:
+            raise CheckinError(f'{stage}新接口 HTTP {response.status_code}，未重复分享。', 'UPSTREAM_REJECTED', 409)
+        try:
+            result = response.json()
+        except ValueError as error:
+            raise CheckinError(f'{stage}新接口返回非 JSON，未重复分享。', 'UPSTREAM_FORMAT', 409) from error
+        outlinks = []
+        if isinstance(result, dict):
+            data = result.get('data') if isinstance(result.get('data'), dict) else {}
+            res = data.get('result') if isinstance(data.get('result'), dict) else (data.get('getOutLinkRes') or {})
+            if isinstance(res, dict):
+                outlinks = res.get('getOutLinkResSet') or []
+        if isinstance(outlinks, list) and outlinks:
+            return result.get('data')
+        raise CheckinError(f'{stage}新接口未获官方成功确认，未重复分享。', 'UPSTREAM_REJECTED', 409)
+
     def share_today_check_file(self, *, before_create=None) -> dict:
         day = today_cn(self.now())
         name, content = FILE_NAME % day, (FILE_TEXT % day).encode('utf-8')
@@ -581,6 +651,11 @@ class CloudFileClient:
         except CheckinError as error:
             failure = error
             self.progress('分享响应未确认，仅读取真实分享记录，未重发创建请求。')
+            try:
+                self._share_request_modern(file_id, name, '生成面板文件一天有效的真实分享链接')
+                failure = None
+            except CheckinError as modern_error:
+                failure = modern_error
         saved = self._today_share(self.share_list(), name, day)
         if not saved:
             if failure:
