@@ -44,14 +44,13 @@ EXPANSION_PATH = '/ycloud/signin/page/receiveTaskExpansion'
 SURVEY_CODE_PATH = '/ycloud/signin/page/getCode'
 SIGN_SALT = 'sekaMdYYLIZfbCfm'
 
-AUTOMATED_TASK_IDS = frozenset((106, 118, 409, 434, 522, 547, 604, 607, 609, 619, 620))
+AUTOMATED_TASK_IDS = frozenset((106, 118, 319, 409, 434, 522, 547, 604, 607, 609, 619, 620))
 H5_TASK_IDS = frozenset((604, 620))
 CLAIM_ACTIONS = ('receiveTaskAiDou', 'receiveCloud', 'receive')
 
 CLOUD_DEPENDENCY_EXCLUSIONS = {
     105: '需要同号微信公众号绑定，依赖外部微信授权',
     113: '需要独立 PC 客户端登录及客户端上传回传',
-    319: '小云原生互动未提供可自动执行的业务接口',
     431: '云手机登录依赖该业务独立 SDK 设备指纹，当前未接入',
     548: '需要真实手机相册备份及原生客户端回传',
     550: '需要操作手机云盘 App 的系统通知权限',
@@ -419,6 +418,168 @@ class CloudActivityClient:
         if type(task_id) is not int or task_id <= 0 or key not in ('task', 'task2'):
             raise CheckinError('云盘任务步骤参数不正确。', 'INVALID_OPERATION', 400)
         return self._request('GET', CLICK_PATH, {'key': key, 'id': task_id}).get('result')
+
+    EMAIL_MARKET = 'newsign_139mail'
+    EMAIL_BASE = 'https://caiyun.feixin.10086.cn/market/signin/task'
+
+    def email_month_tasks(self) -> int:
+        """139 邮箱月度任务（newsign_139mail）：逐项点击 key=task。"""
+        headers = {'User-Agent': self.user_agent, 'Accept': '*/*',
+                   'Host': 'caiyun.feixin.10086.cn:7071'}
+        try:
+            response = self.session.get(self.EMAIL_BASE + '/taskList', params={'marketname': self.EMAIL_MARKET},
+                                        headers=headers, timeout=(10, 25), allow_redirects=False)
+        except RequestException as error:
+            raise CheckinError('连接 139 邮箱任务服务中断。', 'UPSTREAM_NETWORK', 502) from error
+        if response.status_code != 200:
+            raise CheckinError(f'139 邮箱任务列表 HTTP {response.status_code}。', 'UPSTREAM_REJECTED', 409)
+        try:
+            data = response.json()
+        except ValueError as error:
+            raise CheckinError('139 邮箱任务列表返回非 JSON。', 'UPSTREAM_FORMAT', 409) from error
+        result = data.get('result') if isinstance(data, dict) else None
+        if not isinstance(result, dict):
+            raise CheckinError('139 邮箱任务列表格式不正确。', 'UPSTREAM_FORMAT', 409)
+        clicked = 0
+        for task in result.get('month') or []:
+            if not isinstance(task, dict):
+                continue
+            tid = task.get('id')
+            if tid in (1004, 1005, 1015, 1020) or str(task.get('state')) == 'FINISH':
+                continue
+            try:
+                self.session.get(self.EMAIL_BASE + '/click', params={'key': 'task', 'id': tid},
+                                 headers=headers, timeout=(10, 20), allow_redirects=False)
+                clicked += 1
+            except RequestException:
+                continue
+            time.sleep(0.5)
+        return clicked
+
+    MAKEWISH_PLATFORM = 'android'
+    TOKENPK_MARKET = 'National_TokenPK'
+    TOKENPK_PLATFORM = 'android'
+
+    def make_wish(self) -> str:
+        """许愿赢好礼：自动许愿、任务点击、分享码与抽奖码查询（2026-12 官方页面）。"""
+        base = {'platform': self.MAKEWISH_PLATFORM, 'appVersion': '12.5.6', 'channel': 'app'}
+        home = self._request('GET', '/ycloud/makewish/page/home')
+        result = home.get('result') if isinstance(home, dict) else None
+        if not isinstance(result, dict):
+            raise CheckinError('许愿赢好礼主页格式不正确。', 'UPSTREAM_FORMAT', 409)
+        try:
+            self._request('POST', '/ycloud/makewish/task/auto-advance', dict(base))
+        except CheckinError:
+            pass
+        wished = ''
+        if not result.get('wish'):
+            try:
+                prizes = self._request('GET', '/ycloud/makewish/prize/list').get('result') or []
+            except CheckinError:
+                prizes = []
+            prize = None
+            if isinstance(prizes, list) and prizes:
+                prize = next((p for p in prizes if isinstance(p, dict) and p.get('makewishPrizeId') == 1), prizes[0])
+            if isinstance(prize, dict):
+                try:
+                    self._request('POST', '/ycloud/makewish/wish', {'makewishPrizeId': prize.get('makewishPrizeId')})
+                    wished = str(prize.get('prizeName') or '已许愿')
+                except CheckinError:
+                    pass
+        data = self._request('GET', '/ycloud/makewish/task/list', dict(base))
+        tasks = data.get('result') or []
+        if isinstance(tasks, dict):
+            tasks = tasks.get('tasks') or tasks.get('list') or []
+        auto_ids = [t.get('taskId') for t in tasks if isinstance(t, dict) and t.get('autoAdvanceable')]
+        if auto_ids:
+            try:
+                self._request('POST', '/ycloud/makewish/task/auto-advance', dict(base, advancedTasks=auto_ids))
+            except CheckinError:
+                pass
+        clicked = 0
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            state = str(task.get('taskState') or task.get('state') or '')
+            if state in ('FINISH', 'SUCCESS', 'DONE') or (state and state != 'WAIT'):
+                continue
+            try:
+                self._request('POST', '/ycloud/makewish/task/page/click', dict(base, taskId=task.get('taskId')))
+                clicked += 1
+            except CheckinError:
+                continue
+        codes = ''
+        try:
+            latest = self._request('GET', '/ycloud/makewish/page/home')
+            raffle = ((latest.get('result') or {}).get('raffleCodes') or {}) if isinstance(latest, dict) else {}
+            codes = str(raffle.get('totalCount') if isinstance(raffle, dict) else '')
+        except CheckinError:
+            pass
+        bits = ['许愿赢好礼']
+        if wished:
+            bits.append('心愿：' + wished)
+        bits.append(f'任务点击 {clicked} 项')
+        if codes:
+            bits.append(f'抽奖码 {codes} 个')
+        return '：'.join(bits[:1]) + '：' + '，'.join(bits[1:])
+
+    def tokenpk_run(self) -> str:
+        """算力大作战（部分）：预约、领取已完成任务奖励、Token 进度奖励与抽奖。"""
+        base = {'marketName': self.TOKENPK_MARKET, 'source': 'app'}
+        tasks = self._request('GET', '/ycloud/tokenpk/task/list', {
+            'marketName': self.TOKENPK_MARKET, 'platform': self.TOKENPK_PLATFORM, 'sortState': 'true',
+        }).get('result') or []
+        reserved = claimed = 0
+        for task in tasks if isinstance(tasks, list) else []:
+            if not isinstance(task, dict):
+                continue
+            state = str(task.get('state') or '')
+            if state == 'SUCCESS' and task.get('taskType') != 'RESERVE':
+                try:
+                    self._request('POST', '/ycloud/tokenpk/task/step/receivePrize', dict(base, taskId=task.get('id')))
+                    claimed += 1
+                except CheckinError:
+                    continue
+            elif state == 'WAIT' and task.get('taskType') == 'RESERVE':
+                buttons = task.get('button') if isinstance(task.get('button'), dict) else {}
+                appb = buttons.get('android') or buttons.get('ios') or buttons.get('app') or {}
+                key = appb.get('ext') if isinstance(appb, dict) else ''
+                try:
+                    self._request('POST', '/ycloud/tokenpk/task/step/reserve',
+                                  {'marketName': self.TOKENPK_MARKET, 'taskId': task.get('id'), 'key': key or '', 'source': 'app'})
+                    reserved += 1
+                except CheckinError:
+                    continue
+        stages = []
+        try:
+            home = self._request('GET', '/ycloud/tokenpk/toplist/progress/queryHome')
+            stages = ((home.get('result') or {}).get('rewardStages') or []) if isinstance(home, dict) else []
+        except CheckinError:
+            stages = []
+        for stage in stages if isinstance(stages, list) else []:
+            if isinstance(stage, dict) and stage.get('status') == 1:
+                try:
+                    self._request('POST', '/ycloud/tokenpk/toplist/progress/receiveReward', {'phaseNo': stage.get('phaseNo')})
+                    claimed += 1
+                except CheckinError:
+                    continue
+        for path in ('/ycloud/tokenpk/toplist/progress/autoReceiveLotteryChance',):
+            try:
+                self._request('POST', path, {})
+            except CheckinError:
+                pass
+        try:
+            chance = int(self._request('GET', '/ycloud/tokenpk/toplist/progress/queryRemainChance').get('result') or 0)
+        except (CheckinError, TypeError, ValueError):
+            chance = 0
+        draws = 0
+        for _ in range(min(max(chance, 0), 20)):
+            try:
+                self._request('POST', '/ycloud/tokenpk/toplist/progress/lottery', {})
+                draws += 1
+            except CheckinError:
+                break
+        return f'算力大作战：预约 {reserved} 项、领奖 {claimed} 项、抽奖 {draws} 次'
 
     def survey_code(self) -> str:
         code = self._request('GET', SURVEY_CODE_PATH, {'op': 'code'}).get('result')
