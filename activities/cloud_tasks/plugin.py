@@ -125,12 +125,12 @@ def register(app, credentials, accounts, storage):
     @blueprint.post('/api/cloud-tasks/run')
     def run():
         payload = request.get_json(silent=True)
-        allowed = {'refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup'}
+        allowed = {'refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share'}
         if (
             not isinstance(payload, dict)
             or payload.get('kind') not in allowed
             or (payload.get('id') is not None and not isinstance(payload['id'], str))
-            or (payload['kind'] in {'refresh', 'device', 'task_522', 'cleanup'} and not payload.get('id'))
+            or (payload['kind'] in {'refresh', 'device', 'task_522', 'cleanup', 'reset_share'} and not payload.get('id'))
         ):
             raise CheckinError('请选择共享账号与有效操作。', 'INVALID_OPERATION', 400)
         return jsonify(controller.scheduler.queue(payload.get('id'), payload['kind']))
