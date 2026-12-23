@@ -403,7 +403,7 @@ class CloudTasksScheduler:
     def queue(self, login_id: str | None = None, kind: str = 'refresh', *, automatic: bool = False) -> dict:
         if self.quit.is_set() or not feature_running():
             raise CheckinError('活动已停止。', 'STOPPED', 409)
-        if kind not in ('refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup'):
+        if kind not in ('refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share'):
             raise CheckinError('不支持的操作类型。', 'INVALID_OPERATION', 400)
         known = self.accounts()
         if login_id is not None and not any(a['id'] == login_id for a in known):
@@ -437,6 +437,7 @@ class CloudTasksScheduler:
             'all': '已安排执行云盘每日签到、任务与领奖。',
             'task_522': '已安排后台执行月度 100 文件核验/上传任务。',
             'cleanup': '已安排清理早于当日/当月的历史自检文件。',
+            'reset_share': '已清除今日分享尝试记录，请重新执行任务 434。',
         }
         return {'queued': count, 'message': messages[kind]}
 
@@ -902,6 +903,15 @@ class CloudTasksScheduler:
         today = self.now().date().isoformat()
         cfg = _normalize_settings(self.data.get('settings'))
         try:
+            if kind == 'reset_share':
+                day = today.replace('-', '')
+                def drop_journal(data):
+                    bucket = data['journals'].setdefault(login_id, {})
+                    bucket.pop(f'share:{day}', None)
+                self._change(drop_journal)
+                self._record(login_id, 'completed', f'已清除 {day} 的分享尝试记录，可再次执行任务 434。')
+                return
+
             if kind == 'device':
                 self._record(login_id, 'running', '正在通过内嵌 V8 运行数美 SDK 采集云盘设备档案…')
                 profile = self.ensure_device(login_id, force_refresh=True)
