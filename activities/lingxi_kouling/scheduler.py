@@ -448,6 +448,71 @@ class KoulingScheduler:
         }
         return {'queued': count, 'message': messages[kind]}
 
+    def queue_manual(self, login_id: str, word: str) -> dict:
+        if self.quit.is_set() or not feature_running():
+            raise CheckinError('活动已停止。', 'STOPPED', 409)
+        if not isinstance(word, str):
+            raise CheckinError('请填写官方口令文字。', 'INVALID_WORD', 400)
+        word = word.strip()
+        if not word or len(word) > 60 or '\r' in word or '\n' in word:
+            raise CheckinError('口令须为 1～60 个字且不含换行。', 'INVALID_WORD', 400)
+        known = self.accounts()
+        if not any(a['id'] == login_id and a['status'] == 'active' for a in known):
+            raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
+        with self.lock:
+            if login_id in self.running or login_id in self.reading:
+                raise CheckinError('该账号正在执行任务，请稍后再试。', 'ACCOUNT_BUSY', 409)
+            self.running.add(login_id)
+            self.cancelled.discard(login_id)
+        try:
+            self.executor.submit(self._work_manual, login_id, word)
+        except Exception:
+            with self.lock:
+                self.running.discard(login_id)
+            raise
+        return {'queued': 1, 'message': f'已按手动口令「{word}」安排单次发送并复查。'}
+
+    def _work_manual(self, login_id: str, word: str) -> None:
+        today = self.now().date().isoformat()
+        try:
+            with self.client_factory(login_id).connect() as observed:
+                raw = observed.observe(refresh_config=True)
+                component_id = raw['component_id']
+                data_block = raw.get('data') or {}
+                current_wins = data_block.get('winRecords') or []
+                history = raw.get('history') or []
+            pending = self.data['pending'].get(login_id)
+            if pending:
+                raise CheckinError(
+                    f'上次已提交口令「{pending.get("word", "")}」，官方暂未确认获奖记录；未自动重发，请稍后刷新或在 APP 核对。',
+                    'RESULT_UNCERTAIN', 409, uncertain=True)
+            if raw.get('code') == 'WON':
+                raise CheckinError('官方显示本期已有获奖记录，未重复发送手动口令；请先刷新核对。', 'ALREADY_WON', 409)
+            baseline_ids = flatten_record_keys(list(history) + list(current_wins))
+            baseline_set = set(baseline_ids)
+            auth_code = self._resolve_lingxi_token(login_id)
+            client = self.client_factory(login_id)
+            self._record(login_id, 'running', f'按手动口令「{word}」发送 1 次，随后进行两次官方复查。')
+            self._before(login_id, word=word, component_id=component_id, baseline_ids=baseline_ids, rounds=1)
+            try:
+                sent, chat_result = self._send_rounds(client, login_id, auth_code, word, rounds=1, interval=1.0)
+            finally:
+                self.submitted(login_id)
+            with client.connect() as connected:
+                self._double_verify(
+                    connected, login_id, component_id=component_id, word=word,
+                    baseline_set=baseline_set, auth_code=auth_code, chat_result=chat_result,
+                    sent_rounds=sent, automatic=False, today=today)
+        except Exception as error:
+            if not isinstance(error, CheckinError):
+                detail = f'{type(error).__name__}: {str(error)[:160]}'
+                error = CheckinError(f'手动口令处理失败：（{detail}）', 'UPSTREAM_FORMAT')
+            self._record(login_id, 'error', str(error), code=error.code)
+        finally:
+            with self.lock:
+                self.running.discard(login_id)
+                self.submitting.discard(login_id)
+
     def _emit_resolution_record(self, login_id: str, resolution: dict | None) -> None:
         if not resolution:
             return
