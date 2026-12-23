@@ -124,6 +124,14 @@ def register(app, credentials, accounts, storage):
             raise CheckinError('请选择共享账号与有效操作。', 'INVALID_OPERATION', 400)
         return jsonify(controller.scheduler.queue(payload.get('id'), payload['kind']))
 
+    @blueprint.post('/api/lingxi-kouling/manual')
+    def manual():
+        payload = request.get_json(silent=True)
+        if (not isinstance(payload, dict) or not isinstance(payload.get('id'), str) or not payload.get('id')
+                or not isinstance(payload.get('word'), str)):
+            raise CheckinError('请选择账号并填写官方口令。', 'INVALID_OPERATION', 400)
+        return jsonify(controller.scheduler.queue_manual(payload['id'], payload['word']))
+
     @blueprint.post('/api/lingxi-kouling/settings')
     def settings():
         return jsonify(controller.scheduler.settings(request.get_json(silent=True)))
