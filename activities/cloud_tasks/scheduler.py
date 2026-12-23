@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import deepcopy
 from datetime import datetime, timedelta
 import re
+import time
 from threading import Event, RLock, Thread
 
 from features.checkin.client import CheckinError
