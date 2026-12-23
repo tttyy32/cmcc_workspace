@@ -35,6 +35,12 @@ LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'CLOUD_LOGIN_REQUIRED'})
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 
 
+def _detail(error):
+    if isinstance(error, CheckinError):
+        return str(error)
+    return f'{type(error).__name__}: {error}'
+
+
 def _normalize_settings(raw: dict | None) -> dict:
     merged = dict(SETTINGS)
     if not isinstance(raw, dict):
@@ -893,8 +899,8 @@ class CloudTasksScheduler:
                 if cur and (task_done(cur) or button_action(cur) in CLAIM_ACTIONS):
                     completed_now += 1
                 self._record(login_id, 'completed', f'任务 319（小云互动礼）：已戳一戳 {clicked} 次。')
-            except CheckinError as error:
-                failures.append(f'任务 319（小云互动礼）：{error}')
+            except Exception as error:
+                failures.append(f'任务 319（小云互动礼）：{_detail(error)}')
 
         # 139 邮箱月度任务（newsign_139mail）
         email_clicked = 0
@@ -903,22 +909,22 @@ class CloudTasksScheduler:
                 email_clicked = client.email_month_tasks()
                 if email_clicked:
                     self._record(login_id, 'completed', f'139 邮箱月度任务：已点击 {email_clicked} 项。')
-            except CheckinError as error:
-                failures.append(f'139 邮箱月度任务：{error}')
+            except Exception as error:
+                failures.append(f'139 邮箱月度任务：{_detail(error)}')
 
         # 许愿赢好礼（国家活动页 ycloud/makewish）
         if hasattr(client, 'make_wish'):
             try:
                 self._record(login_id, 'completed', client.make_wish())
-            except CheckinError as error:
-                failures.append(f'许愿赢好礼：{error}')
+            except Exception as error:
+                failures.append(f'许愿赢好礼：{_detail(error)}')
 
         # 算力大作战（部分：预约/领奖/进度奖励/抽奖）
         if hasattr(client, 'tokenpk_run'):
             try:
                 self._record(login_id, 'completed', client.tokenpk_run())
-            except CheckinError as error:
-                failures.append(f'算力大作战：{error}')
+            except Exception as error:
+                failures.append(f'算力大作战：{_detail(error)}')
 
         # Tasks 604 (cloud library) & 620 (StarDay H5, only if enabled & not suppressed today)
         for tid in sorted(H5_TASK_IDS):
@@ -1067,6 +1073,8 @@ class CloudTasksScheduler:
                         },
                     )
                 )
+        except Exception as error:
+            self._record(login_id, 'error', '云盘任务执行异常：' + _detail(error), code='UNEXPECTED')
         finally:
             with self.lock:
                 self.running.discard(login_id)
