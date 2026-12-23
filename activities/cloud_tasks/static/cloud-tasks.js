@@ -234,6 +234,7 @@
     $('cloud-refresh').disabled = !active || posting.has(selected);
     $('cloud-device-btn').disabled = busy;
     $('cloud-cleanup-btn').disabled = busy;
+    $('cloud-share-reset-btn').disabled = busy;
     $('cloud-sign-btn').disabled = busy || Boolean(obs?.today_signed);
     $('cloud-tasks-btn').disabled = busy;
     $('cloud-run-one').disabled = busy;
@@ -473,6 +474,7 @@
   $('cloud-refresh').addEventListener('click', () => void refresh(selected));
   $('cloud-device-btn').addEventListener('click', () => void run('device', false));
   $('cloud-cleanup-btn').addEventListener('click', () => void run('cleanup', false));
+  $('cloud-share-reset-btn').addEventListener('click', () => void run('reset_share', false));
   $('cloud-sign-btn').addEventListener('click', () => void run('sign', false));
   $('cloud-tasks-btn').addEventListener('click', () => void run('tasks', false));
   $('cloud-run-one').addEventListener('click', () => void run('all', false));
