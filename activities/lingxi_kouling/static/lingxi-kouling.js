@@ -240,6 +240,8 @@
       ? '发送与复查中…'
       : `多次参与（${cfg.repeat_count}次）`;
     $('kouling-all').disabled = posting.has('all') || !model.accounts.some(a => a.status === 'active');
+    $('kouling-manual-toggle').disabled = busy;
+    if (!activeAccount) $('kouling-manual-form').hidden = true;
 
     $('kouling-run-status').textContent = account?.running
       ? (account.records[0]?.state === 'running' ? account.records[0].message : '任务已排队或正在执行，结果将自动两次复查。')
@@ -362,6 +364,25 @@
   $('kouling-claim').addEventListener('click', () => void run('claim', false));
   $('kouling-burst').addEventListener('click', () => void run('burst', false));
   $('kouling-all').addEventListener('click', () => void run('burst', true));
+  $('kouling-manual-toggle').addEventListener('click', () => {
+    const form = $('kouling-manual-form');
+    form.hidden = !form.hidden;
+    if (!form.hidden) $('kouling-manual-word').focus();
+  });
+  $('kouling-manual-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const word = String($('kouling-manual-word').value || '').trim();
+    if (!word) { feedback('请填写官方口令文字。', true); return; }
+    try {
+      const result = await api('/manual', { id: selected, word });
+      feedback(result.message);
+      $('kouling-manual-word').value = '';
+      $('kouling-manual-form').hidden = true;
+      await load();
+    } catch (error) {
+      feedback(error.message, true);
+    }
+  });
 
   $('kouling-copy').addEventListener('click', async () => {
     const account = current();
