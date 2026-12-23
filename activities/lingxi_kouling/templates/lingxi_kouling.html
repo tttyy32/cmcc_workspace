@@ -77,8 +77,13 @@
             <button id="kouling-recheck" class="secondary" type="button" disabled>仅复查状态</button>
             <button id="kouling-claim" class="secondary" type="button" disabled>单次发送并复查</button>
             <button id="kouling-burst" class="primary" type="button" disabled>多次参与</button>
+            <button id="kouling-manual-toggle" class="secondary" type="button" disabled>手动口令</button>
           </div>
         </div>
+        <form id="kouling-manual-form" class="kouling-actions" hidden>
+          <input id="kouling-manual-word" type="text" maxlength="60" autocomplete="off" placeholder="输入官方口令，如四字口令" required>
+          <button id="kouling-manual-send" class="primary" type="submit">用此口令发送 1 次</button>
+        </form>
       </section>
 
       <div class="kouling-grid">
