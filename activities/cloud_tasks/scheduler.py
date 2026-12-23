@@ -875,6 +875,51 @@ class CloudTasksScheduler:
                             self._clear_pending(login_id, 'task:607')
                         failures.append('任务 607（下月预约）：服务端暂未确认')
 
+        # Task 319 (小云互动礼 · 戳一戳，可点多次)
+        t319 = next((t for t in raw_tasks if t['id'] == 319 and not task_done(t)), None)
+        if t319:
+            clicked = 0
+            try:
+                for _ in range(15):
+                    try:
+                        client.task_click(319)
+                    except CheckinError:
+                        break
+                    clicked += 1
+                    time.sleep(0.2)
+                raw_tasks = client.tasks()
+                state, _ = client.state()
+                cur = next((t for t in raw_tasks if t['id'] == 319), None)
+                if cur and (task_done(cur) or button_action(cur) in CLAIM_ACTIONS):
+                    completed_now += 1
+                self._record(login_id, 'completed', f'任务 319（小云互动礼）：已戳一戳 {clicked} 次。')
+            except CheckinError as error:
+                failures.append(f'任务 319（小云互动礼）：{error}')
+
+        # 139 邮箱月度任务（newsign_139mail）
+        email_clicked = 0
+        if hasattr(client, 'email_month_tasks'):
+            try:
+                email_clicked = client.email_month_tasks()
+                if email_clicked:
+                    self._record(login_id, 'completed', f'139 邮箱月度任务：已点击 {email_clicked} 项。')
+            except CheckinError as error:
+                failures.append(f'139 邮箱月度任务：{error}')
+
+        # 许愿赢好礼（国家活动页 ycloud/makewish）
+        if hasattr(client, 'make_wish'):
+            try:
+                self._record(login_id, 'completed', client.make_wish())
+            except CheckinError as error:
+                failures.append(f'许愿赢好礼：{error}')
+
+        # 算力大作战（部分：预约/领奖/进度奖励/抽奖）
+        if hasattr(client, 'tokenpk_run'):
+            try:
+                self._record(login_id, 'completed', client.tokenpk_run())
+            except CheckinError as error:
+                failures.append(f'算力大作战：{error}')
+
         # Tasks 604 (cloud library) & 620 (StarDay H5, only if enabled & not suppressed today)
         for tid in sorted(H5_TASK_IDS):
             if tid == 620 and (not cfg['enable_task_620'] or self.data['task_620_suppressed'].get(login_id) == today):
