@@ -82,9 +82,9 @@ jobs:
       - name: 发布到 Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.2.0
+          TAG: v2.2.1
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.0 Android arm64" --notes "v2.2.0：新增 319 小云互动礼（戳一戳）、139 邮箱月度任务、许愿赢好礼、算力大作战（部分）；修复 434 分享新接口；新增 App 内自动检查并下载安装新版本（Android）。签名与上一版相同，可直接覆盖安装。"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.1 Android arm64" --notes "v2.2.1：修复 139 邮箱任务 time 未导入；新增 319 小云互动礼（戳一戳）、139 邮箱月度任务、许愿赢好礼、算力大作战（部分）；修复 434 分享新接口；新增 App 内自动检查并下载安装新版本（Android）。签名与上一版相同，可直接覆盖安装。"
           gh release upload "$TAG" release/*.apk SHA256SUMS.txt --clobber
 
       - uses: actions/upload-artifact@v4
