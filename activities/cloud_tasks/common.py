@@ -171,5 +171,5 @@ def request_cloud_ticket(
         if code != '000000' or not isinstance(token, str) or not token.strip() or any(ch in token for ch in '\r\n;'):
             status = 401 if code in APP_AUTH_FAILURE_CODES else 502
             err_code = 'APP_LOGIN_REQUIRED' if code in APP_AUTH_FAILURE_CODES else 'CLOUD_LOGIN_REQUIRED'
-            raise CheckinError('云盘换票未返回有效票据，请刷新共享 APP 登录。', err_code, status)
+            raise CheckinError(f'云盘换票未返回有效票据（code={code}），请刷新共享 APP 登录。', err_code, status)
         return snapshot, token.strip()
