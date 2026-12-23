@@ -37,6 +37,7 @@ STATES = {
     'SUCCESS': '当前口令已发布',
     'WON': '本期已有获奖记录',
     'HAVE_NEW': '下期口令预告中',
+    'HAVE_NEW_OUT_TIME': '下期口令预告已过期',
     'NOT_HAVE_NEW': '当前尚未发布口令',
     'NOT_WON': '当前红包已抢完',
     'NO_STOCK': '当前红包已抢完',
@@ -50,7 +51,7 @@ TERMINAL_DAILY_CODES = frozenset({
     'DAY_TIMES_LIMITED',
     'MONTH_TIMES_LIMITED',
 })
-WAITING_CODES = frozenset({'HAVE_NEW', 'NOT_HAVE_NEW'})
+WAITING_CODES = frozenset({'HAVE_NEW', 'NOT_HAVE_NEW', 'HAVE_NEW_OUT_TIME'})
 
 
 @dataclass(frozen=True)
