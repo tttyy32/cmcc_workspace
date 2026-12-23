@@ -17,13 +17,18 @@ from flask import jsonify
 from runtime_paths import FROZEN, VERSION
 from workspace.accounts.storage import LoginStorageError
 
-REPOSITORY = 'https://github.com/x-dr/cmcc_workspace'
+REPOSITORY = 'https://github.com/tttyy32/cmcc_workspace'
 RELEASES_URL = REPOSITORY + '/releases'
-API_URL = 'https://api.github.com/repos/x-dr/cmcc_workspace/releases/latest'
+API_URL = 'https://api.github.com/repos/tttyy32/cmcc_workspace/releases/latest'
 ANDROID_API_URL = API_URL.removesuffix('/latest') + '?per_page=30'
 ANDROID_ASSET = 'LingxiWorkspace-{version}-Android-arm64.apk'
 CHECK_INTERVAL = 6 * 3600
 MANUAL_INTERVAL = 60
+
+
+def jclass_apk_updater():
+    from java import jclass
+    return jclass('cn.pppyl.lingxiworkspace.ApkUpdater').downloadAndInstall
 
 
 def version_numbers(value):
@@ -200,6 +205,28 @@ class UpdateChecker:
                         self._save(updated)
                     except LoginStorageError as error:
                         logging.getLogger(__name__).warning('保存版本检查记录失败：%s', error)
+            if patch_data is not None and patch_data.get('release'):
+                self._auto_install_android()
+
+    def _auto_install_android(self):
+        """检测到新版后自动下载 APK 并拉起系统安装界面（每版本只做一次）。"""
+        try:
+            status = self.status()
+            if not status.get('available') or self.platform != 'android':
+                return
+            version = (status.get('release') or {}).get('version') or ''
+            if not version or self.data.get('auto_install_version') == version:
+                return
+            asset = next((a for a in (status.get('release') or {}).get('assets', []) if a.get('platform') == 'android'), None)
+            if not asset or not asset.get('url'):
+                return
+            from com.chaquo.python import Python
+            context = Python.getInstance().getPlatform().getApplication()
+            if not jclass_apk_updater()(context, asset['url'], asset['name']):
+                return
+            self._save({**deepcopy(self.data), 'auto_install_version': version})
+        except Exception as error:
+            logging.getLogger(__name__).warning('自动下载更新失败：%s', error)
 
     def start(self):
         with self.lock:
