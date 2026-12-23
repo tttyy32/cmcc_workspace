@@ -47,7 +47,7 @@ MONTH_FILE_COUNT = 100
 
 _OLD_DAILY_FILE_RE = re.compile(r'^cmcc-panel-cloud-task-(\d{8})\.txt$')
 _OLD_MONTH_FOLDER_RE = re.compile(r'^cmcc-panel-cloud-count-(\d{6})$')
-_FILE_AUTH_FAILURE_CODES = frozenset({'401', '1000', '1001', '2001', '9999', '0001'})
+_FILE_AUTH_FAILURE_CODES = frozenset({'401', '1000', '1001', '2001', '9999', '0001', '04000000'})
 
 
 def _upload_flag(value, field: str) -> bool:
