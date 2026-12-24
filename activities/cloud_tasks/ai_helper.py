@@ -21,6 +21,7 @@ from workspace.http_transport import RequestException, requests
 from .common import (
     AI_CREDENTIAL_SCOPE,
     CloudTaskUnavailable,
+    DEFAULT_USER_AGENT,
     decrypt_login_data,
     request_cloud_ticket,
     today_cn,
@@ -103,6 +104,7 @@ class CloudAiClient:
     @staticmethod
     def _base_headers() -> dict[str, str]:
         return {
+            'User-Agent': DEFAULT_USER_AGENT,
             'Accept': 'application/json',
             'Content-Type': 'application/json;charset=UTF-8',
             'Origin': 'https://yun.139.com',
