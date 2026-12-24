@@ -751,6 +751,60 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
         self.assertIn('待领取 1 项', prize)
         self.assertIn('移动云盘1万tokens叠加包', prize)
 
+    def test_red_packet_block_does_not_clobber_cloud_state(self):
+        # 12/24 regression: `for state, message in red_packet.run()` shadowed the cloud state dict,
+        # so `_claim_all_rewards` crashed with AttributeError: 'str' object has no attribute 'get'.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        state = {'cal': [], 'total': 1, 'signCount': 1, 'monthDays': 1, 'receiveList': []}
+
+        class FakeActivity:
+            user_agent = 'UA'
+            device_id = ''
+
+            def spec_token(self, source_id):
+                self.source_id = source_id
+                return 'sso-001216'
+
+            def tasks(self):
+                return []
+
+            def state(self):
+                return dict(state), True
+
+        class FakeRedPacket:
+            @contextmanager
+            def connect(self):
+                yield self
+
+            def run(self):
+                return [('completed', '已完成：每日签到'), ('waiting', '需手动完成：X')]
+
+        scheduler = CloudTasksScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'status': 'active'}],
+            lambda _login_id, _device: FakeActivity(),
+            None,
+            None,
+            storage,
+            red_packet_factory=lambda _login_id, _ua, _sso: FakeRedPacket(),
+        )
+        self.addCleanup(scheduler.shutdown)
+        out_state, out_tasks, failures, completed = scheduler._run_task_suite(
+            FakeActivity(), 'acc-1', dict(state), [],
+            cfg={'enable_task_522': False, 'enable_task_620': False},
+        )
+        self.assertIsInstance(out_state, dict)
+        self.assertEqual(out_state['total'], 1)
+        self.assertEqual(out_tasks, [])
+        self.assertEqual(failures, [])
+        self.assertEqual(completed, 0)
+        self.assertTrue(any('已完成：每日签到' in r['message'] for r in scheduler.data['records']['acc-1']))
+
 
 if __name__ == '__main__':
     unittest.main()
