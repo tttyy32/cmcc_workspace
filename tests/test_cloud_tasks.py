@@ -667,6 +667,7 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
                 return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {
                     'configTaskSignList': [{'isToday': 1, 'status': 0, 'signAmount': 10}],
                     'configTaskDailyList': [{'id': 11, 'taskCode': 'MONTHLY_4', 'taskName': '分享活动', 'userStatus': 0}],
+                    'configTaskMonthlyList': [{'id': 13, 'taskCode': 'MONTHLY_6', 'taskName': '体验任意一款云应用', 'userStatus': 0}],
                     'configTaskNoviceList': [{'id': 12, 'taskCode': 'NOVICE_1', 'taskName': '领定向流量', 'userStatus': 0}],
                 }})
             if url.endswith('/redpacket/userSign'):
@@ -675,6 +676,10 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
                 return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'info': {'canAmount': 100, 'totalAmount': 500}}})
             if url.endswith('/redpacket/userCompleteTask'):
                 return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'status': 1}})
+            if url.endswith('/redpacket/userBrowse'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'status': 1}})
+            if url.endswith('/thirdapi/huawei/thirdQueryUserRelationshipV2'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'data': {'subscribeDetails': []}}})
             if url.endswith('/redpacket/userToastInfo'):
                 return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {
                     'lastUserPrize': {'prizeName': '签到红包', 'prizeAmount': 10}}})
@@ -701,6 +706,7 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
         self.assertIn('已完成：每日签到（0.10元）', joined)
         self.assertIn('红包派对奖励：签到红包 +0.10元', joined)
         self.assertIn('需手动完成：领定向流量（需跳转领取定向流量）', joined)
+        self.assertIn('已登记：体验任意一款云应用（未完成）', joined)
         self.assertIn('红包派对余额：可用1.00元，累计5.00元', joined)
 
     def test_tokenpk_wait_actions_assist_and_prize_status(self):
