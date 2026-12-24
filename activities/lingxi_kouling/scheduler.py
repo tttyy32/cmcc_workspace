@@ -36,6 +36,7 @@ SETTINGS = {
     'interval': 2.0,
 }
 LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'ACTIVITY_LOGIN_REQUIRED', 'LINGXI_AUTH_REQUIRED'})
+MAX_WAIT_CHECKS = 400
 DEFAULT_CAMPAIGN = {'title': '灵犀口令红包', 'component_id': '', 'rules': ''}
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 
@@ -100,8 +101,27 @@ def _next_hint_from_data(code: str, data: dict) -> str:
     return ' · '.join(parts)[:160]
 
 
+def _wait_poll_step(elapsed_seconds: float) -> int:
+    """Dense polling right after 10:00, then progressively slower (official often publishes late)."""
+    if elapsed_seconds < 900:      # 10:00-10:15 every 20s
+        return 20
+    if elapsed_seconds < 1800:     # 10:15-10:30 every 60s
+        return 60
+    if elapsed_seconds < 3600:     # 10:30-11:00 every 2 min
+        return 120
+    if elapsed_seconds < 7200:     # 11:00-12:00 every 10 min
+        return 600
+    return 1800                    # 12:00-23:00 every 30 min
+
+
 def _next_wait_retry(now: datetime, data: dict) -> datetime | None:
-    """Compute the next bounded automatic recheck inside the 10:00-23:00 activity window."""
+    """Compute the next bounded automatic recheck inside the 10:00-23:00 activity window.
+
+    The official page keeps answering HAVE_NEW ("下期口令预告中") right at 10:00 and only
+    publishes the real word minutes later, so the old +60min backoff skipped the whole
+    publish window (12/24: 10:00:01 still HAVE_NEW -> next automatic try 11:00, word had
+    been out long before). Poll densely right after the window opens instead.
+    """
     window_start = now.replace(hour=ACTIVE_START_HOUR, minute=0, second=0, microsecond=0)
     window_end = now.replace(hour=ACTIVE_END_HOUR, minute=0, second=0, microsecond=0)
     if now >= window_end:
@@ -110,10 +130,10 @@ def _next_wait_retry(now: datetime, data: dict) -> datetime | None:
         for key in ('nextStartTime', 'nextTime', 'startTime', 'publishTime'):
             parsed = parse_server_time(data.get(key))
             if parsed is not None and parsed.date() == now.date() and now < parsed < window_end:
-                return max(parsed + timedelta(seconds=2), now + timedelta(seconds=60))
+                return max(parsed + timedelta(seconds=2), now + timedelta(seconds=20))
     if now < window_start:
         return window_start
-    candidate = now + timedelta(minutes=60)
+    candidate = now + timedelta(seconds=_wait_poll_step((now - window_start).total_seconds()))
     return candidate if candidate < window_end else None
 
 
@@ -810,7 +830,7 @@ class KoulingScheduler:
                                 login_id,
                                 {
                                     'date': today,
-                                    'complete': next_retry is None or wait_checks >= 14,
+                                    'complete': next_retry is None or wait_checks >= MAX_WAIT_CHECKS,
                                     'code': code,
                                     'wait_checks': wait_checks,
                                     'retry_at': next_retry.isoformat() if next_retry is not None else '',
