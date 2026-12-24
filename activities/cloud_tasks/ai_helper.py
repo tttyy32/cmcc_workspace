@@ -585,6 +585,17 @@ class CloudAiClient:
             'period': period,
         }
 
+    def quick_chat(self, prompt: str = '你好') -> str:
+        """算力大作战 aiAssistant 任务：发一条普通对话（不写任务 609 的周期 journal）。"""
+        config = self.config()
+        body, _model = self._chat_body(prompt, config)
+        reply = self._chat_request(body)
+        if not reply.get('completed') and reply.get('dialogue_id'):
+            reply = self._poll_reply(reply['dialogue_id'])
+        if not reply.get('completed'):
+            raise CheckinError('云盘 AI 对话未确认完成，未重复提问。', 'RESULT_UNCERTAIN', 409, uncertain=True)
+        return '已与云盘 AI 助手完成一次对话'
+
     @staticmethod
     def _public_base(row: dict) -> bool:
         if not isinstance(row, dict):
