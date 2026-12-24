@@ -35,6 +35,7 @@ from activities.cloud_tasks.common import (
 from activities.cloud_tasks.device import FP_SDK_SHA256, generate_device_profile, valid_device_profile
 from activities.cloud_tasks.files import CloudFileClient
 from activities.cloud_tasks.h5_survey import CloudSurveyClient, QUESTIONNAIRE_ID, QUESTION_IDS, complete_h5_entry
+from activities.cloud_tasks.red_packet import CloudRedPacketClient
 from activities.cloud_tasks.scheduler import CloudTasksScheduler
 from features.checkin.client import CheckinError
 from recharge.cmcc import SHANGHAI
@@ -646,6 +647,109 @@ class CloudSchedulerAndHostTests(unittest.TestCase):
         with ZipFile(out_zip) as zf:
             names = set(zf.namelist())
             self.assertTrue(any(n.endswith('assets/fp.min.js') for n in names))
+
+
+class CloudRedPacketAndTokenPkTests(unittest.TestCase):
+    def test_red_packet_login_sign_and_task_dispatch(self):
+        import hashlib as _hashlib
+
+        seen_headers = []
+        calls = []
+
+        def handler(sess, method, url, **kwargs):
+            calls.append(url)
+            if url.endswith('/user/tokenValidate'):
+                self.assertEqual(kwargs['json']['token'], 'sso-001216')
+                self.assertEqual(kwargs['headers']['token'], '')
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'token': 'rp-token'}})
+            if url.endswith('/redpacket/configTaskLoginList'):
+                seen_headers.append(kwargs['headers'])
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {
+                    'configTaskSignList': [{'isToday': 1, 'status': 0, 'signAmount': 10}],
+                    'configTaskDailyList': [{'id': 11, 'taskCode': 'MONTHLY_4', 'taskName': '分享活动', 'userStatus': 0}],
+                    'configTaskNoviceList': [{'id': 12, 'taskCode': 'NOVICE_1', 'taskName': '领定向流量', 'userStatus': 0}],
+                }})
+            if url.endswith('/redpacket/userSign'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'status': 1}})
+            if url.endswith('/redpacket/userAccountInfo'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'info': {'canAmount': 100, 'totalAmount': 500}}})
+            if url.endswith('/redpacket/userCompleteTask'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {'status': 1}})
+            if url.endswith('/redpacket/userToastInfo'):
+                return FakeResp(200, json_data={'header': {'status': '200'}, 'data': {
+                    'lastUserPrize': {'prizeName': '签到红包', 'prizeAmount': 10}}})
+            raise AssertionError(f'unexpected {method} {url}')
+
+        client = CloudRedPacketClient(
+            lambda: 'sso-001216',
+            'TestUA/1.0',
+            wait_fn=lambda _seconds: None,
+            session_factory=lambda: FakeSession(handler),
+        )
+        with client.connect():
+            messages = client.run()
+
+        # Sign = md5(requestId + appId + token + SIGN_KEY + timestamp)
+        headers = seen_headers[0]
+        raw = headers['requestId'] + headers['appId'] + headers['token']
+        expected = _hashlib.md5(f"{raw}e10adc3949ba59abbe56e057f20f883e{headers['timestamp']}".encode()).hexdigest()
+        self.assertEqual(headers['sign'], expected)
+        self.assertEqual(headers['token'], 'rp-token')
+        self.assertEqual(headers['x-channelSrc'], 'red-cmccapp')
+
+        joined = ' | '.join(f'{state}:{text}' for state, text in messages)
+        self.assertIn('已完成：每日签到（0.10元）', joined)
+        self.assertIn('红包派对奖励：签到红包 +0.10元', joined)
+        self.assertIn('需手动完成：领定向流量（需跳转领取定向流量）', joined)
+        self.assertIn('红包派对余额：可用1.00元，累计5.00元', joined)
+
+    def test_tokenpk_wait_actions_assist_and_prize_status(self):
+        task_state = {'tasks': [
+            {'id': 1, 'name': '上传照片存云盘', 'state': 'WAIT', 'button': {'android': {'ext': 'uploadPhoto'}}},
+            {'id': 2, 'name': '分享活动给好友', 'state': 'WAIT', 'button': {'android': {'ext': 'inviteFriend'}}},
+            {'id': 3, 'name': '开启智能相册', 'state': 'WAIT', 'button': {'android': {'ext': 'backup'}}},
+            {'id': 4, 'name': '打开活动页', 'state': 'WAIT', 'button': {'android': {'ext': 'openUrl'}}},
+        ]}
+        assisted = []
+
+        def handler(sess, method, url, **kwargs):
+            if url.endswith('/ycloud/tokenpk/task/list'):
+                return FakeResp(200, json_data={'code': 0, 'result': task_state['tasks']})
+            if url.endswith('/ycloud/tokenpk/invite/generateInviteCode'):
+                return FakeResp(200, json_data={'code': 0, 'result': 'own-code'})
+            if url.endswith('/ycloud/tokenpk/task/smartAlbum/open'):
+                return FakeResp(200, json_data={'code': 0, 'result': {}})
+            if url.endswith('/ycloud/tokenpk/invite/acceptInvite'):
+                assisted.append(kwargs.get('data'))
+                return FakeResp(200, json_data={'code': 0, 'msg': 'ok'})
+            if url.endswith('/ycloud/tokenpk/toplist/progress/queryHome'):
+                return FakeResp(200, json_data={'code': 0, 'result': {'rewardStages': []}})
+            if url.endswith('/ycloud/tokenpk/toplist/progress/autoReceiveLotteryChance'):
+                return FakeResp(200, json_data={'code': 0, 'result': {}})
+            if url.endswith('/ycloud/tokenpk/toplist/progress/queryRemainChance'):
+                return FakeResp(200, json_data={'code': 0, 'result': 0})
+            if url.endswith('/ycloud/prizeApi/checkPrize/getUserPrizeLogPageV2'):
+                return FakeResp(200, json_data={'code': 0, 'result': {'result': [
+                    {'flag': 1, 'prizeName': '移动云盘1万tokens叠加包'},
+                ]}})
+            raise AssertionError(f'unexpected {method} {url} {kwargs}')
+
+        client = CloudActivityClient(lambda: {}, None)
+        client.session = FakeSession(handler)
+        summary = client.tokenpk_run({
+            'upload_photo': lambda: '已上传任务照片到云盘',
+            'share_file': lambda: '已生成任务分享链接',
+        })
+        self.assertIn('任务动作 4 项', summary)
+        self.assertIn('上传照片存云盘：已上传任务照片到云盘', summary)
+        self.assertIn('分享活动给好友：已生成活动邀请码', summary)
+        self.assertIn('打开活动页：需在 APP 打开指定页面', summary)
+
+        self.assertIn('好友助力成功', client.tokenpk_assist())
+        self.assertEqual(assisted, ['code=' + 'eb11f7338ef147c48b39d92ec14e75bd2008'])
+        prize = client.tokenpk_prizes()
+        self.assertIn('待领取 1 项', prize)
+        self.assertIn('移动云盘1万tokens叠加包', prize)
 
 
 if __name__ == '__main__':
