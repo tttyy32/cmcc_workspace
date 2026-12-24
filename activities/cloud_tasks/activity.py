@@ -584,9 +584,11 @@ class CloudActivityClient:
         if own_code == self.TOKENPK_INVITE_CODE:
             return '算力大作战：目标邀请码属于本号，跳过自助力'
         headers = {
-            **dict(self.session.headers),
-            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            key: value
+            for key, value in dict(self.session.headers).items()
+            if key.lower() != 'content-type'
         }
+        headers['Content-Type'] = 'application/x-www-form-urlencoded;charset=UTF-8'
         try:
             response = self.session.post(
                 BASE + '/ycloud/tokenpk/invite/acceptInvite',
