@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 import hashlib
 import json
 import re
+import time
 from urllib.parse import urlsplit
 
 from features.checkin.client import CheckinError
@@ -48,6 +49,17 @@ MONTH_FILE_COUNT = 100
 _OLD_DAILY_FILE_RE = re.compile(r'^cmcc-panel-cloud-task-(\d{8})\.txt$')
 _OLD_MONTH_FOLDER_RE = re.compile(r'^cmcc-panel-cloud-count-(\d{6})$')
 _FILE_AUTH_FAILURE_CODES = frozenset({'401', '1000', '1001', '2001', '9999', '0001', '04000000'})
+
+
+def _transient_share_error(result: dict) -> bool:
+    """官方分享接口偶发「服务器内部异常」（1010000500 / 200000500），可安全重读一次。"""
+    code = str(result.get('code') or '')
+    if code.startswith('10100005'):
+        return True
+    data = result.get('data')
+    nested = data.get('result') if isinstance(data, dict) else None
+    result_code = str(nested.get('resultCode') or '') if isinstance(nested, dict) else ''
+    return result_code.startswith('2000005')
 # 48x48 灰度 JPEG，仅用于算力大作战 uploadPhoto 任务（不是用户文件）
 PHOTO_TASK_NAME = 'cmcc-panel-tokenpk-photo-%s.jpg'
 PHOTO_TASK_BYTES = base64.b64decode(
@@ -475,7 +487,11 @@ class CloudFileClient:
                     ensure_ascii=False), 'utf-8')
             except Exception:
                 pass
+            if read_only and allow_recover and _transient_share_error(result):
+                time.sleep(2.0)
+                return self._share_request(url, payload, stage, read_only=read_only, allow_recover=False)
             raise CheckinError(f'{stage}未获官方成功确认，未重复分享。', 'UPSTREAM_REJECTED', 409)
+
         return result.get('data')
 
     def share_list(self) -> list[dict]:
