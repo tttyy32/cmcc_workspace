@@ -79,6 +79,7 @@ class CloudTasksScheduler:
         credential_cache=None,
         device_generator=None,
         survey_factory=None,
+        red_packet_factory=None,
         now=None,
         wait_fn=None,
         executor=None,
@@ -92,6 +93,7 @@ class CloudTasksScheduler:
         self.credential_cache = credential_cache
         self.device_generator = device_generator or generate_device_profile
         self.survey_factory = survey_factory or (lambda: CloudSurveyClient())
+        self.red_packet_factory = red_packet_factory
         self.now = now or (lambda: datetime.now(SHANGHAI))
         self.lock = RLock()
         self.quit = Event()
@@ -920,12 +922,58 @@ class CloudTasksScheduler:
             except Exception as error:
                 failures.append(f'许愿赢好礼：{_detail(error)}')
 
-        # 算力大作战（部分：预约/领奖/进度奖励/抽奖）
+        # 算力大作战（含任务动作：上传照片 / 分享 / 邀请 / 备份 / AI 对话 / 抽奖）
         if hasattr(client, 'tokenpk_run'):
+            def upload_photo():
+                with make_file_client().connect() as fclient:
+                    return fclient.upload_task_photo()
+
+            def share_file():
+                with make_file_client().connect() as fclient:
+                    return fclient.share_task_file()
+
+            def ai_chat():
+                with make_ai_client().connect() as aiclient:
+                    return aiclient.quick_chat()
+
             try:
-                self._record(login_id, 'completed', client.tokenpk_run())
+                self._record(
+                    login_id,
+                    'completed',
+                    client.tokenpk_run({'upload_photo': upload_photo, 'share_file': share_file, 'ai_chat': ai_chat}),
+                )
             except Exception as error:
                 failures.append(f'算力大作战：{_detail(error)}')
+            if hasattr(client, 'tokenpk_prizes'):
+                try:
+                    prize_status = client.tokenpk_prizes()
+                    if prize_status:
+                        self._record(login_id, 'completed', prize_status)
+                except Exception as error:
+                    failures.append(f'算力大作战奖品：{_detail(error)}')
+
+        # 算力大作战好友助力（每月一次，成功才记 journal）
+        if hasattr(client, 'tokenpk_assist'):
+            month = today.replace('-', '')[:6]
+            assist_key = f'tokenpk-assist:{month}'
+            if self.load_journal(login_id, assist_key) is None:
+                try:
+                    message = client.tokenpk_assist()
+                    self.create_journal(login_id, assist_key, {'month': month, 'state': 'done'})
+                    self._record(login_id, 'completed', message)
+                except Exception as error:
+                    failures.append(f'算力大作战助力：{_detail(error)}')
+
+        # 红包派对（cpactiv.buy.139.com，登录用云盘换票 sourceId=001216）
+        if self.red_packet_factory is not None and hasattr(client, 'spec_token'):
+            try:
+                with self.red_packet_factory(
+                    login_id, client.user_agent, lambda: client.spec_token('001216')
+                ) as red_packet:
+                    for state, message in red_packet.run():
+                        self._record(login_id, state, message)
+            except Exception as error:
+                failures.append(f'红包派对：{_detail(error)}')
 
         # Tasks 604 (cloud library) & 620 (StarDay H5, only if enabled & not suppressed today)
         for tid in sorted(H5_TASK_IDS):
