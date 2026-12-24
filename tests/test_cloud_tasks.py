@@ -711,6 +711,7 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
             {'id': 4, 'name': '打开活动页', 'state': 'WAIT', 'button': {'android': {'ext': 'openUrl'}}},
         ]}
         assisted = []
+        assist_headers = []
 
         def handler(sess, method, url, **kwargs):
             if url.endswith('/ycloud/tokenpk/task/list'):
@@ -721,6 +722,7 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
                 return FakeResp(200, json_data={'code': 0, 'result': {}})
             if url.endswith('/ycloud/tokenpk/invite/acceptInvite'):
                 assisted.append(kwargs.get('data'))
+                assist_headers.append(kwargs.get('headers') or {})
                 return FakeResp(200, json_data={'code': 0, 'msg': 'ok'})
             if url.endswith('/ycloud/tokenpk/toplist/progress/queryHome'):
                 return FakeResp(200, json_data={'code': 0, 'result': {'rewardStages': []}})
@@ -747,6 +749,16 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
 
         self.assertIn('好友助力成功', client.tokenpk_assist())
         self.assertEqual(assisted, ['code=' + 'eb11f7338ef147c48b39d92ec14e75bd2008'])
+        # Session already carries JSON content-type (httpx/Android): must not send two content-type headers
+        # (duplicated header made the official gateway answer HTTP 404).
+        client.session.headers = {'content-type': 'application/json;charset=UTF-8', 'User-Agent': 'UA'}
+        self.assertIn('好友助力成功', client.tokenpk_assist())
+        keys = [k.lower() for k in assist_headers[-1]]
+        self.assertEqual(keys.count('content-type'), 1)
+        self.assertEqual(
+            {v for k, v in assist_headers[-1].items() if k.lower() == 'content-type'},
+            {'application/x-www-form-urlencoded;charset=UTF-8'},
+        )
         prize = client.tokenpk_prizes()
         self.assertIn('待领取 1 项', prize)
         self.assertIn('移动云盘1万tokens叠加包', prize)
