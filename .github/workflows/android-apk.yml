@@ -82,9 +82,9 @@ jobs:
       - name: 发布到 Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.2.4
+          TAG: v2.2.5
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.4 Android arm64" --notes "v2.2.4：修复云盘——① 红包派对未真正执行（缺少 .connect() 调用的 TypeError）；② 问卷提交 403（安卓端没有 User-Agent 被 WAF 拦，已显式带 Chrome UA）；③ 任务 434 分享列表偶发「服务器内部异常」自动重试一次；④ 好友助力 404 提示明确化；⑤ 云盘 AI 助手补 User-Agent。签名与上一版相同，可直接覆盖安装。"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.5 Android arm64" --notes "v2.2.5：修复云盘红包派对执行完把云盘 state 变量覆盖成字符串、导致收尾领奖报 AttributeError: str has no attribute get 的问题（加回归测试）。签名与上一版相同，可直接覆盖安装。"
           gh release upload "$TAG" release/*.apk SHA256SUMS.txt --clobber
 
       - uses: actions/upload-artifact@v4
