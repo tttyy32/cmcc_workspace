@@ -82,9 +82,9 @@ jobs:
       - name: 发布到 Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.2.2
+          TAG: v2.2.3
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.2 Android arm64" --notes "v2.2.2：修复灵犀口令红包 10:00 后不自动重试的问题（10:00:01 官方仍返回下期口令预告中时，原来会退避 60 分钟，直到 11:00 才再试；现改为 10:00-10:15 每 20 秒轮询一次、10:15-10:30 每 60 秒、10:30-11:00 每 2 分钟、11:00-12:00 每 10 分钟、之后每 30 分钟，直到口令发布）。签名与上一版相同，可直接覆盖安装。"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.2.3 Android arm64" --notes "v2.2.3：移动云盘——新增红包派对整块（签到/浏览/云手机/装应用/答题，登录用云盘换票 sourceId=001216）；算力大作战补齐任务动作（上传照片、分享文件、生成邀请码、智能相册备份、AI 对话）与好友助力（每月一次）、奖品待领取状态查询。签名与上一版相同，可直接覆盖安装。"
           gh release upload "$TAG" release/*.apk SHA256SUMS.txt --clobber
 
       - uses: actions/upload-artifact@v4
