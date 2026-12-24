@@ -598,6 +598,8 @@ class CloudActivityClient:
         except RequestException as error:
             raise CheckinError('好友助力请求连接中断，请核对活动记录。', 'RESULT_UNCERTAIN', 502, uncertain=True) from error
         if response.status_code != 200:
+            if response.status_code == 404:
+                raise CheckinError('好友助力未成功：官方接口返回 404（活动邀请码可能已失效）', 'UPSTREAM_REJECTED', 409)
             raise CheckinError(f'好友助力接口 HTTP {response.status_code}。', 'UPSTREAM_REJECTED', 409)
         try:
             payload = response.json()
