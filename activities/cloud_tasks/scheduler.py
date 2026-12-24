@@ -969,7 +969,7 @@ class CloudTasksScheduler:
             try:
                 with self.red_packet_factory(
                     login_id, client.user_agent, lambda: client.spec_token('001216')
-                ) as red_packet:
+                ).connect() as red_packet:
                     for state, message in red_packet.run():
                         self._record(login_id, state, message)
             except Exception as error:
