@@ -48,6 +48,11 @@ MONTH_FILE_COUNT = 100
 _OLD_DAILY_FILE_RE = re.compile(r'^cmcc-panel-cloud-task-(\d{8})\.txt$')
 _OLD_MONTH_FOLDER_RE = re.compile(r'^cmcc-panel-cloud-count-(\d{6})$')
 _FILE_AUTH_FAILURE_CODES = frozenset({'401', '1000', '1001', '2001', '9999', '0001', '04000000'})
+# 48x48 灰度 JPEG，仅用于算力大作战 uploadPhoto 任务（不是用户文件）
+PHOTO_TASK_NAME = 'cmcc-panel-tokenpk-photo-%s.jpg'
+PHOTO_TASK_BYTES = base64.b64decode(
+    '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABQODxIPDRQSEBIXFRQYHjIhHhwcHj0sLiQySUBMS0dARkVQWnNiUFVtVkVGZIhlbXd7gYKBTmCNl4x9lnN+gXz/2wBDARUXFx4aHjshITt8U0ZTfHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHx8fHz/wAARCAAwADADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDRoopOWdUT7zevYep/z6V5x0C0VOlnFjMq+a3fdyPwHQUrWcB+6gjPrH8v8uv40rgV6KGVo5PLkIJxkMBgEf5/p60UwCpbIZeZ++4J+AGf/ZjUVPtn8udlPSXG3/eA5/QD8qALlFFFSBXvh+5V+6OuPxO3+RqCpbx9zJCOxDv9OcfqP0qKmgCkIDDBpaKYDHvpLXaGAlQg4zww+p70JqMlw+yNVi4JJPzH8P8AJqvfIz7NqlsZ6DPpTLKN1lJZGA29xWqjHkv1MHKXtLdC6qhemTnqSck/jS0UVkbn/9k='
+)
 
 
 def _upload_flag(value, field: str) -> bool:
@@ -675,6 +680,31 @@ class CloudFileClient:
             'day': day,
             'expires_day': _share_expiry(saved['expireTime']).strftime('%Y%m%d'),
         }
+
+    def upload_task_photo(self) -> str:
+        """算力大作战 uploadPhoto：上传一张小 jpg 照片存云盘（同日不重复）。"""
+        name = PHOTO_TASK_NAME % today_cn(self.now())
+        for item in self._files():
+            if item.get('name') == name and item.get('type') == 'file':
+                return '今日任务照片已存在，未重复上传'
+        self._upload_generated_file(name, PHOTO_TASK_BYTES)
+        return '已上传任务照片到云盘'
+
+    def share_task_file(self) -> str:
+        """算力大作战 shareFile：复用当日面板文件生成一次真实分享（已有就复用）。"""
+        day = today_cn(self.now())
+        name, content = FILE_NAME % day, (FILE_TEXT % day).encode('utf-8')
+        files = [row for row in self._files() if row.get('name') == name and row.get('type') == 'file']
+        if not files:
+            self._upload_generated_file(name, content)
+            files = [row for row in self._files() if row.get('name') == name and row.get('type') == 'file']
+        if len(files) != 1:
+            raise CheckinError('算力任务分享用的面板文件缺失或重名，未分享用户文件。', 'CHECK_FILE_MISSING', 409)
+        file_id = valid_identifier(files[0].get('fileId'), '面板分享文件编号')
+        if self._today_share(self.share_list(), name, day):
+            return '今日面板文件已有分享，直接复用'
+        self._share_request_modern(file_id, name, '算力大作战分享文件')
+        return '已生成任务分享链接'
 
     def _files(self, parent_file_id: str = '/'):
         cursor = None
