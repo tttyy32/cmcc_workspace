@@ -9,6 +9,7 @@ from .activity import CloudActivityClient
 from .ai_helper import CloudAiClient
 from .common import CREDENTIAL_SCOPES, SCOPE, clean_message
 from .files import CloudFileClient
+from .red_packet import CloudRedPacketClient
 from .scheduler import CloudTasksScheduler
 
 
@@ -73,6 +74,16 @@ class Controller:
                 update_journal=update_j,
             )
 
+        def red_packet_factory(login_id: str, user_agent: str, sso_token_provider):
+            return CloudRedPacketClient(
+                sso_token_provider,
+                user_agent,
+                progress=lambda msg: controller_record(login_id, msg),
+            )
+
+        def controller_record(login_id: str, msg: str) -> None:
+            self.scheduler._record(login_id, 'running', msg)
+
         self.scheduler = CloudTasksScheduler(
             account_list,
             activity_factory,
@@ -80,6 +91,7 @@ class Controller:
             ai_factory,
             storage,
             credential_cache=self.cache,
+            red_packet_factory=red_packet_factory,
         )
 
     def metadata(self) -> dict:
