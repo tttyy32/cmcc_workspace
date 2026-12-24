@@ -524,14 +524,116 @@ class CloudActivityClient:
             bits.append(f'抽奖码 {codes} 个')
         return '：'.join(bits[:1]) + '：' + '，'.join(bits[1:])
 
-    def tokenpk_run(self) -> str:
-        """算力大作战（部分）：预约、领取已完成任务奖励、Token 进度奖励与抽奖。"""
-        base = {'marketName': self.TOKENPK_MARKET, 'source': 'app'}
-        tasks = self._request('GET', '/ycloud/tokenpk/task/list', {
+    def _tokenpk_task_list(self) -> list[dict]:
+        data = self._request('GET', '/ycloud/tokenpk/task/list', {
             'marketName': self.TOKENPK_MARKET, 'platform': self.TOKENPK_PLATFORM, 'sortState': 'true',
-        }).get('result') or []
-        reserved = claimed = 0
-        for task in tasks if isinstance(tasks, list) else []:
+        })
+        result = data.get('result')
+        return [t for t in result if isinstance(t, dict)] if isinstance(result, list) else []
+
+    @staticmethod
+    def _tokenpk_key(task: dict) -> str:
+        buttons = task.get('button')
+        if not isinstance(buttons, dict):
+            return ''
+        for name in ('android', 'ios', 'app', 'other', 'harmony'):
+            button = buttons.get(name)
+            if isinstance(button, dict) and isinstance(button.get('ext'), str) and button['ext']:
+                return button['ext']
+        return ''
+
+    @staticmethod
+    def _tokenpk_name(task: dict) -> str:
+        return re.sub(r'<[^>]+>', '', str(task.get('name') or task.get('description') or task.get('id') or ''))
+
+    TOKENPK_INVITE_CODE = 'eb11f7338ef147c48b39d92ec14e75bd2008'
+    TOKENPK_PRIZE_PAGE = 'https://m.mcloud.139.com/portal/cloudItem/index.html?path=getPrize&sourceid=1102'
+    _TOKENPK_MANUAL_KEYS = {'openUrl': '需在 APP 打开指定页面', 'xhsLike': '需在 APP 手动点赞', 'loginPc': '需登录 PC 客户端上传文件'}
+
+    def _tokenpk_action(self, task: dict, key: str, actions: dict) -> str:
+        """执行一个 WAIT 状态任务的动作，返回给用户看的文案。"""
+        name = self._tokenpk_name(task)
+        if key in self._TOKENPK_MANUAL_KEYS:
+            return f'{name}：{self._TOKENPK_MANUAL_KEYS[key]}'
+        hooks = {'uploadPhoto': 'upload_photo', 'shareFile': 'share_file', 'aiAssistant': 'ai_chat', 'aiCamera': 'ai_camera', 'createNote': 'create_note'}
+        if key in hooks:
+            hook = actions.get(hooks[key])
+            if hook is None:
+                return f'{name}：缺少对应客户端，已跳过'
+            result = hook()
+            return f'{name}：{result}' if isinstance(result, str) else f'{name}：已执行任务动作，等待状态更新'
+        if key == 'inviteFriend':
+            data = self._request('GET', '/ycloud/tokenpk/invite/generateInviteCode')
+            result = data.get('result')
+            if data.get('code') == 0 and result:
+                return f'{name}：已生成活动邀请码'
+            return f'{name}：生成活动邀请码失败（{data.get("msg") or "接口未确认"}）'
+        if key == 'backup':
+            data = self._request('GET', '/ycloud/tokenpk/task/smartAlbum/open')
+            if data.get('code') == 0:
+                return f'{name}：已打开智能相册备份开关'
+            return f'{name}：打开智能相册失败（{data.get("msg") or "接口未确认"}）'
+        return f'{name}：暂不支持自动完成（{key or "无动作"}）'
+
+    def tokenpk_assist(self) -> str:
+        """好友助力：用本号助力活动邀请码（每月一次，调用方按月份记 journal）。"""
+        own = self._request('GET', '/ycloud/tokenpk/invite/generateInviteCode')
+        own_code = str(own.get('result') or '')
+        if own.get('code') != 0 or not own_code:
+            raise CheckinError('无法确认本号邀请码，跳过好友助力。', 'UPSTREAM_REJECTED', 409)
+        if own_code == self.TOKENPK_INVITE_CODE:
+            return '算力大作战：目标邀请码属于本号，跳过自助力'
+        headers = {
+            **dict(self.session.headers),
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        }
+        try:
+            response = self.session.post(
+                BASE + '/ycloud/tokenpk/invite/acceptInvite',
+                data='code=' + self.TOKENPK_INVITE_CODE,
+                headers=headers,
+                timeout=(10, 25),
+                allow_redirects=False,
+            )
+        except RequestException as error:
+            raise CheckinError('好友助力请求连接中断，请核对活动记录。', 'RESULT_UNCERTAIN', 502, uncertain=True) from error
+        if response.status_code != 200:
+            raise CheckinError(f'好友助力接口 HTTP {response.status_code}。', 'UPSTREAM_REJECTED', 409)
+        try:
+            payload = response.json()
+        except ValueError as error:
+            raise CheckinError('好友助力返回非 JSON。', 'UPSTREAM_FORMAT', 409) from error
+        if isinstance(payload, dict) and payload.get('code') == 0:
+            return '算力大作战：好友助力成功'
+        message = payload.get('msg') if isinstance(payload, dict) else '接口未确认'
+        raise CheckinError(f'好友助力未成功：{message or "接口未确认"}', 'UPSTREAM_REJECTED', 409)
+
+    def tokenpk_prizes(self) -> str:
+        """算力大作战奖品状态：待领取 / 已领取。"""
+        data = self._request('GET', '/ycloud/prizeApi/checkPrize/getUserPrizeLogPageV2', {
+            'marketName': self.TOKENPK_MARKET, 'currPage': 1, 'pageSize': 1000,
+        })
+        result = data.get('result') if isinstance(data, dict) else None
+        records = result.get('result') if isinstance(result, dict) else None
+        if not isinstance(records, list):
+            return ''
+        pending = [r for r in records if isinstance(r, dict) and r.get('flag') == 1]
+        if pending:
+            names = '、'.join(str(r.get('prizeName') or '奖品') for r in pending[:5])
+            return f'算力大作战奖品待领取 {len(pending)} 项：{names}（APP 领奖：{self.TOKENPK_PRIZE_PAGE}）'
+        claimed = [r for r in records if isinstance(r, dict) and r.get('flag') == 2]
+        if claimed:
+            names = '、'.join(str(r.get('prizeName') or '奖品') for r in claimed[:5])
+            return f'算力大作战奖品已领取 {len(claimed)} 项：{names}'
+        return ''
+
+    def tokenpk_run(self, actions: dict | None = None) -> str:
+        """算力大作战：预约/领奖/任务动作（照片、分享、邀请、备份、AI）/进度奖励/抽奖。"""
+        actions = actions if isinstance(actions, dict) else {}
+        base = {'marketName': self.TOKENPK_MARKET, 'source': 'app'}
+        reserved = claimed = acted = 0
+        notes: list[str] = []
+        for task in self._tokenpk_task_list():
             if not isinstance(task, dict):
                 continue
             state = str(task.get('state') or '')
@@ -542,15 +644,29 @@ class CloudActivityClient:
                 except CheckinError:
                     continue
             elif state == 'WAIT' and task.get('taskType') == 'RESERVE':
-                buttons = task.get('button') if isinstance(task.get('button'), dict) else {}
-                appb = buttons.get('android') or buttons.get('ios') or buttons.get('app') or {}
-                key = appb.get('ext') if isinstance(appb, dict) else ''
+                key = self._tokenpk_key(task)
                 try:
-                    self._request('POST', '/ycloud/tokenpk/task/step/reserve',
-                                  {'marketName': self.TOKENPK_MARKET, 'taskId': task.get('id'), 'key': key or '', 'source': 'app'})
+                    self._request('POST', '/ycloud/tokenpk/task/step/reserve', dict(base, taskId=task.get('id'), key=key))
                     reserved += 1
                 except CheckinError:
                     continue
+            elif state == 'WAIT':
+                key = self._tokenpk_key(task)
+                try:
+                    message = self._tokenpk_action(task, key, actions)
+                    notes.append(message)
+                    acted += 1
+                except CheckinError as error:
+                    notes.append(f'{self._tokenpk_name(task)}：{error}')
+                    continue
+                try:
+                    refreshed = next((t for t in self._tokenpk_task_list() if t.get('id') == task.get('id')), task)
+                    if str(refreshed.get('state')) == 'SUCCESS':
+                        self._request('POST', '/ycloud/tokenpk/task/step/receivePrize', dict(base, taskId=task.get('id')))
+                        claimed += 1
+                except CheckinError:
+                    pass
+
         stages = []
         try:
             home = self._request('GET', '/ycloud/tokenpk/toplist/progress/queryHome')
@@ -580,7 +696,7 @@ class CloudActivityClient:
                 draws += 1
             except CheckinError:
                 break
-        return f'算力大作战：预约 {reserved} 项、领奖 {claimed} 项、抽奖 {draws} 次'
+        return f'算力大作战：预约 {reserved} 项、领奖 {claimed} 项、任务动作 {acted} 项、抽奖 {draws} 次' + ('｜' + '；'.join(notes[:6]) if notes else '')
 
     def survey_code(self) -> str:
         code = self._request('GET', SURVEY_CODE_PATH, {'op': 'code'}).get('result')
@@ -647,6 +763,16 @@ class CloudActivityClient:
                 temp_session.close()
             except Exception:
                 pass
+
+    def spec_token(self, source_id: str) -> str:
+        """向云盘网关换票（querySpecToken），供红包派对等外部活动登录使用。"""
+        if not re.fullmatch(r'\d{4,8}', str(source_id)):
+            raise CheckinError('未核验的云盘入口来源。', 'UPSTREAM_FORMAT', 409)
+        signed = self._signed_headers(self.session)
+        token = self._request('GET', SPEC_TOKEN_PATH, {'targetSourceId': source_id}, headers=signed).get('result')
+        if not isinstance(token, str) or not token.strip() or any(ch in token for ch in '\r\n;&#'):
+            raise CheckinError('云盘换票未获得有效凭据，请刷新共享 APP 登录。', 'UPSTREAM_REJECTED', 409)
+        return token
 
     def official_task_entry(self, task: dict) -> str:
         entries = {604: ('h.139.com', '001005'), 620: ('qqt.cmicrwx.cn', '001191'), 431: ('cloud.139.com', '001216')}
