@@ -970,8 +970,8 @@ class CloudTasksScheduler:
                 with self.red_packet_factory(
                     login_id, client.user_agent, lambda: client.spec_token('001216')
                 ).connect() as red_packet:
-                    for state, message in red_packet.run():
-                        self._record(login_id, state, message)
+                    for red_state, red_message in red_packet.run():
+                        self._record(login_id, red_state, red_message)
             except Exception as error:
                 failures.append(f'红包派对：{_detail(error)}')
 
