@@ -418,6 +418,22 @@ class CloudRedPacketClient:
             return 'completed', f'已完成：{name}'
         return 'error', f'红包派对任务失败：{name} {_error_text(answered)}'
 
+    def _use_app(self, task: dict) -> tuple[str, str]:
+        """MONTHLY_6「体验任意一款云应用」：先走完成+浏览确认，未确认再补云机侧调用（取 rcsToken）。"""
+        name = str(task.get('taskName') or task.get('taskCode') or '')
+        state, message = self._finish(task, browse=True)
+        if state == 'completed':
+            return state, message
+        try:
+            if self.cloud_phones():
+                self.rcs_token()
+            refreshed = self.refresh_task(str(task.get('taskCode') or '')) or {}
+            if refreshed.get('userStatus') == 1:
+                return 'completed', f'已完成：{name}'
+        except CheckinError as error:
+            return state, f'{message}（云机侧：{error}）'
+        return state, message
+
     def _dispatch(self, task: dict) -> tuple[str, str]:
         code = str(task.get('taskCode') or '')
         name = str(task.get('taskName') or code)
@@ -440,6 +456,8 @@ class CloudRedPacketClient:
                 return self._install_app(task)
             if code == 'MONTHLY_3':
                 return self._answer(task)
+            if code == 'MONTHLY_6':
+                return self._use_app(task)
         except CheckinError as error:
             return 'error', f'红包派对任务失败：{name} {error}'
         reason = MANUAL_TASKS.get(code, f'未知任务 {code}')
