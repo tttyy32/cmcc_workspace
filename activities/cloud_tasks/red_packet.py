@@ -442,7 +442,7 @@ class CloudRedPacketClient:
                 return self._answer(task)
         except CheckinError as error:
             return 'error', f'红包派对任务失败：{name} {error}'
-        reason = MANUAL_TASKS.get(code, '未知任务')
+        reason = MANUAL_TASKS.get(code, f'未知任务 {code}')
         return 'waiting', f'需手动完成：{name}（{reason}）'
 
     def run(self) -> list[tuple[str, str]]:
