@@ -30,7 +30,7 @@ from activities.lingxi_kouling.client import (
     extract_record_keys,
     parse_campaign_config,
 )
-from activities.lingxi_kouling.scheduler import KoulingScheduler, SCOPE
+from activities.lingxi_kouling.scheduler import KoulingScheduler, SCOPE, _next_wait_retry
 from features.checkin.client import CheckinClient, CheckinError
 from features.lingxi.client import CHAT_URL, LingxiError
 from recharge.cmcc import SHANGHAI
@@ -662,11 +662,99 @@ class KoulingSchedulerTests(unittest.TestCase):
         self.assertFalse(auto2['complete'])
         self.assertEqual(auto2['retry_at'], datetime(2026, 11, 30, 14, 0, 2, tzinfo=SHANGHAI).isoformat())
 
-        # At 22:30 (next +60m would cross 23:00) -> marks complete for today
+        # At 22:30 (next step would cross 23:00) -> marks complete for today
         self.clock = datetime(2026, 11, 30, 22, 30, tzinfo=SHANGHAI)
         sched3 = self._make_scheduler(WaitingScript({}))
         sched3._work('acc-1', automatic=True)
         self.assertTrue(sched3.data['automatic']['acc-1']['complete'])
+
+    def test_waiting_at_10am_polls_densely_until_word_publishes(self):
+        # 12/24 regression: 10:00:01 was still HAVE_NEW and the old +60min backoff pushed the
+        # next automatic attempt to 11:00, long after the official word was published.
+        for now, expected in (
+            (datetime(2026, 12, 24, 10, 0, 1, tzinfo=SHANGHAI), datetime(2026, 12, 24, 10, 0, 21, tzinfo=SHANGHAI)),
+            (datetime(2026, 12, 24, 10, 14, 59, tzinfo=SHANGHAI), datetime(2026, 12, 24, 10, 15, 19, tzinfo=SHANGHAI)),
+            (datetime(2026, 12, 24, 10, 15, 1, tzinfo=SHANGHAI), datetime(2026, 12, 24, 10, 16, 1, tzinfo=SHANGHAI)),
+            (datetime(2026, 12, 24, 10, 31, 0, tzinfo=SHANGHAI), datetime(2026, 12, 24, 10, 33, 0, tzinfo=SHANGHAI)),
+            (datetime(2026, 12, 24, 11, 5, 0, tzinfo=SHANGHAI), datetime(2026, 12, 24, 11, 15, 0, tzinfo=SHANGHAI)),
+            (datetime(2026, 12, 24, 12, 30, 0, tzinfo=SHANGHAI), datetime(2026, 12, 24, 13, 0, 0, tzinfo=SHANGHAI)),
+        ):
+            self.assertEqual(_next_wait_retry(now, {}), expected, now.isoformat())
+
+        class LatePublishScript:
+            def __init__(self):
+                self.stage = 'waiting'
+                self.chat_calls = []
+
+            def observe(self, *, refresh_config=True):
+                if self.stage == 'waiting':
+                    return {
+                        'component_id': 'cmp-001',
+                        'code': 'HAVE_NEW',
+                        'data': {},
+                        'history': [],
+                        'campaign': {'title': '灵犀口令红包', 'component_id': 'cmp-001', 'rules': ''},
+                    }
+                return {
+                    'component_id': 'cmp-001',
+                    'code': 'SUCCESS',
+                    'data': {'lxWord': '平安果送福', 'winRecords': []},
+                    'history': [],
+                    'campaign': {'title': '灵犀口令红包', 'component_id': 'cmp-001', 'rules': ''},
+                }
+
+            def query_word(self, component_id):
+                if self.stage == 'won':
+                    return 'WON', {
+                        'lxWord': '平安果送福',
+                        'winRecords': [{'id': 'new-1', 'prizeName': '2元话费加赠券'}],
+                    }
+                return 'SUCCESS', {'lxWord': '平安果送福', 'winRecords': []}
+
+            def history_records(self):
+                return [{'id': 'new-1', 'prizeName': '2元话费加赠券'}] if self.stage == 'won' else []
+
+            def send_chat_once(self, auth_code, word):
+                self.chat_calls.append(word)
+                self.stage = 'won'
+                return ChatSendResult(status_code=200)
+
+        script = LatePublishScript()
+        scheduler = self._make_scheduler(script)
+        scheduler.settings({
+            'enabled': True,
+            'fetch_time': '09:00:00',
+            'submit_time': '09:59:50',
+            'repeat_count': 2,
+            'interval': 0.5,
+        })
+
+        # 10:00:01 official still answers HAVE_NEW -> next automatic check only 20s later
+        self.clock = datetime(2026, 12, 24, 10, 0, 1, tzinfo=SHANGHAI)
+        scheduler._work('acc-1', automatic=True, multi=True)
+        auto = scheduler.data['automatic']['acc-1']
+        self.assertFalse(auto['complete'])
+        self.assertEqual(auto['retry_at'], datetime(2026, 12, 24, 10, 0, 21, tzinfo=SHANGHAI).isoformat())
+        self.assertEqual(script.chat_calls, [])
+
+        # 10:00:20 still backing off -> tick queues nothing; 10:00:21 -> queues automatic claim again
+        queued = []
+        with patch.object(scheduler, 'queue', side_effect=lambda *a, **kw: queued.append((a, kw))):
+            self.clock = datetime(2026, 12, 24, 10, 0, 20, tzinfo=SHANGHAI)
+            scheduler.tick()
+            self.assertEqual(queued, [])
+            self.clock = datetime(2026, 12, 24, 10, 0, 21, tzinfo=SHANGHAI)
+            scheduler.tick()
+            self.assertEqual(queued, [(('acc-1', 'claim'), {'automatic': True})])
+
+        # Word gets published before the next retry -> retry picks it up and sends without manual help
+        script.stage = 'published'
+        self.clock = datetime(2026, 12, 24, 10, 3, 1, tzinfo=SHANGHAI)
+        with patch.object(scheduler.quit, 'wait', return_value=False):
+            scheduler._work('acc-1', automatic=True, multi=True)
+        self.assertEqual(script.chat_calls, ['平安果送福', '平安果送福'])
+        self.assertTrue(scheduler.data['automatic']['acc-1']['complete'])
+        self.assertIn('2元话费加赠券', scheduler.data['records']['acc-1'][0]['message'])
 
 
 class KoulingHostIntegrationTests(unittest.TestCase):
