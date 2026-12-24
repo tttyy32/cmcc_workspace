@@ -198,7 +198,10 @@ class CloudSurveyClient:
         self.session = (session_factory or (lambda: requests.Session(impersonate='chrome120')))()
         self.session.cookies.clear()
         self.headers = {
+            'User-Agent': DEFAULT_USER_AGENT,
             'Accept': 'application/json, text/javascript, */*; q=0.01',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+            'Connection': 'keep-alive',
             'Referer': SURVEY_ENTRY,
             'Origin': SURVEY_BASE,
             'X-Requested-With': 'XMLHttpRequest',
