@@ -82,9 +82,9 @@ jobs:
       - name: 发布到 Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v2.3.0
+          TAG: v2.3.1
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.3.0 Android arm64" --notes "v2.3.0：移动云盘新增云朵抢兑（exchangeList/exchangeV3 + 滑块识别 + 整点前3分钟预热，设置页可填商品ID/自动预热，纯Python滑块识别）；新增连续备份奖励、复活卡、签到翻倍；按钮「云朵抢兑 / 查商品」。签名与上一版相同，可直接覆盖安装。"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "LingxiWorkspace 2.3.1 Android arm64" --notes "v2.3.1：① 点击型任务（stepTypeSet 含 click）现在会自动点击完成（之前只白名单 12 个 ID）；② 云朵抢兑改为按账号单独保存商品（弹窗勾选商品名，按当前账号执行；自动预热也按账号判断）；③ 记录里新增「未完成任务 N 项」明细与错误带官方 msg；修一条错误码看不清的问题。签名与上一版相同，可直接覆盖安装。"
           gh release upload "$TAG" release/*.apk SHA256SUMS.txt --clobber
 
       - uses: actions/upload-artifact@v4
