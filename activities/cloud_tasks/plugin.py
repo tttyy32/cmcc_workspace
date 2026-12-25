@@ -137,7 +137,7 @@ def register(app, credentials, accounts, storage):
     @blueprint.post('/api/cloud-tasks/run')
     def run():
         payload = request.get_json(silent=True)
-        allowed = {'refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share'}
+        allowed = {'refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share', 'exchange'}
         if (
             not isinstance(payload, dict)
             or payload.get('kind') not in allowed
