@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zlib
 from zipfile import ZipFile
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -36,7 +37,8 @@ from activities.cloud_tasks.device import FP_SDK_SHA256, generate_device_profile
 from activities.cloud_tasks.files import CloudFileClient
 from activities.cloud_tasks.h5_survey import CloudSurveyClient, QUESTIONNAIRE_ID, QUESTION_IDS, complete_h5_entry
 from activities.cloud_tasks.red_packet import CloudRedPacketClient
-from activities.cloud_tasks.scheduler import CloudTasksScheduler
+from activities.cloud_tasks.scheduler import CloudTasksScheduler, _next_exchange_slot
+from activities.cloud_tasks.slider import slide_offset
 from features.checkin.client import CheckinError
 from recharge.cmcc import SHANGHAI
 from workspace.accounts.credentials import CredentialCache
@@ -612,7 +614,20 @@ class CloudSchedulerAndHostTests(unittest.TestCase):
             'run_time': '08:30:15',
             'enable_task_522': True,
             'enable_task_620': False,
+            'exchange_prizes': '',
+            'exchange_auto': False,
         })
+        # 抢兑商品 ID 校验：只接受数字，逗号分隔，最多 10 个
+        self.assertEqual(client.post('/api/cloud-tasks/settings', json={
+            'enabled': True, 'run_time': '08:30:15', 'exchange_prizes': '261208001,abc',
+        }).status_code, 400)
+        ok_ex = client.post('/api/cloud-tasks/settings', json={
+            'enabled': True, 'run_time': '08:30:15', 'enable_task_522': True, 'enable_task_620': False,
+            'exchange_prizes': '261208001，251230014', 'exchange_auto': True,
+        })
+        self.assertEqual(ok_ex.status_code, 200)
+        self.assertEqual(ok_ex.json['settings']['exchange_prizes'], '261208001,251230014')
+        self.assertTrue(ok_ex.json['settings']['exchange_auto'])
 
         # Disabling feature returns 423
         self.assertEqual(client.post('/api/features/cloud-tasks', json={'enabled': False}).status_code, 200)
@@ -822,6 +837,122 @@ class CloudRedPacketAndTokenPkTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(completed, 0)
         self.assertTrue(any('已完成：每日签到' in r['message'] for r in scheduler.data['records']['acc-1']))
+
+
+def _encode_png(width: int, height: int, rows) -> bytes:
+    raw = b''.join(b'\x00' + bytes(v for px in row for v in px) for row in rows)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (len(data).to_bytes(4, 'big') + kind + data
+                + (zlib.crc32(kind + data) & 0xffffffff).to_bytes(4, 'big'))
+
+    ihdr = width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + bytes((8, 6, 0, 0, 0))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
+
+def _slide_fixture(offset_x: int = 30, piece_x0: int = 1):
+    def color(x, y):
+        return ((x * 37 + y * 91) % 256, (x * 53 + y * 17) % 256, (x * 11 + y * 71) % 256)
+
+    piece = []
+    for y in range(12):
+        row = []
+        for x in range(12):
+            if piece_x0 <= x < piece_x0 + 10 and 1 <= y <= 10:
+                row.append((*color(x - piece_x0, y - 1), 255))
+            else:
+                row.append((0, 0, 0, 0))
+        piece.append(row)
+    bg = []
+    for y in range(24):
+        row = []
+        for x in range(80):
+            if 1 <= y <= 10 and offset_x <= x < offset_x + 10:
+                row.append((*color(x - offset_x, y - 1), 255))
+            else:
+                row.append((10, 20, 30, 255))
+        bg.append(row)
+    return (base64.b64encode(_encode_png(12, 12, piece)).decode(),
+            base64.b64encode(_encode_png(80, 24, bg)).decode())
+
+
+class CloudExchangeAndSliderTests(unittest.TestCase):
+    def test_slide_offset_matches_synthetic_piece(self):
+        puzzle, picture = _slide_fixture(offset_x=30, piece_x0=1)
+        self.assertEqual(slide_offset(puzzle, picture), 29)  # bestX(30) - pieceX0(1)
+        self.assertIsNone(slide_offset('not-a-png', picture))
+
+    def test_exchange_list_flow_and_prize_exchange_with_slot_wait(self):
+        puzzle, picture = _slide_fixture()
+        exchanged: list[tuple] = []
+
+        class FakeExchangeClient:
+            user_agent = 'UA'
+            device_id = 'dev-1'
+
+            @contextmanager
+            def connect(self):
+                yield self
+
+            def exchange_list(self):
+                return [
+                    {'prizeId': 261208001, 'prizeName': '2GB全国流量日包', 'remain': 10, 'groupId': '15'},
+                    {'prizeId': 261028006, 'prizeName': '2元支付宝话费红包', 'remain': 0, 'groupId': '16'},
+                ]
+
+            def exchange_slide(self):
+                return {'puzzle': puzzle, 'picture': picture}
+
+            def exchange_prize(self, prize_id, offset):
+                exchanged.append((prize_id, offset))
+                return {'code': 0, 'result': {'prizeName': '2GB全国流量日包'}}
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        waited: list[float] = []
+        clock = datetime(2026, 12, 24, 15, 59, 30, tzinfo=SHANGHAI)
+        scheduler = CloudTasksScheduler(
+            lambda: [{'id': 'acc-1', 'name': '主号', 'status': 'active'}],
+            lambda _lid, _dev: FakeExchangeClient(),
+            None,
+            None,
+            storage,
+            now=lambda: clock,
+            wait_fn=lambda seconds: (waited.append(seconds), False)[1],
+        )
+        self.addCleanup(scheduler.shutdown)
+
+        self.assertEqual(_next_exchange_slot(clock), datetime(2026, 12, 24, 16, 0, tzinfo=SHANGHAI))
+        self.assertEqual(
+            _next_exchange_slot(datetime(2026, 12, 24, 16, 0, 1, tzinfo=SHANGHAI)),
+            datetime(2026, 12, 25, 0, 0, tzinfo=SHANGHAI),
+        )
+
+        # 未设商品 ID → 只列可抢商品
+        scheduler._work_exchange('acc-1')
+        messages = [row['message'] for row in scheduler.data['records']['acc-1']]
+        self.assertTrue(any('云朵兑换商品共 2 个' in m for m in messages))
+        self.assertTrue(any('261208001 2GB全国流量日包(余10)' in m for m in messages))
+        self.assertTrue(any('留空' not in m and '自动设置' in m for m in messages))
+        self.assertEqual(exchanged, [])
+
+        # 设置商品 ID 后：预热滑块 → 等到 16:00 → 对 261208001 发 exchangeV3，已抢光的跳过
+        scheduler.settings({
+            'enabled': True, 'run_time': '08:15:00',
+            'exchange_prizes': '261208001，261028006', 'exchange_auto': True,
+        })
+        scheduler._work_exchange('acc-1', automatic=True)
+        self.assertEqual([p[0] for p in exchanged], [261208001])
+        self.assertIn(exchanged[0][1], (27, 28, 29, 30, 31))
+        messages = [row['message'] for row in scheduler.data['records']['acc-1']]
+        self.assertTrue(any('云朵抢兑成功：2GB全国流量日包' in m for m in messages))
+        self.assertTrue(any('云朵抢兑完成：成功 1 个' in m and '已抢光' in m for m in messages))
+        self.assertAlmostEqual(waited[0], 30.0, delta=0.5)
 
 
 if __name__ == '__main__':
