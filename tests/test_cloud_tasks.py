@@ -877,6 +877,69 @@ def _slide_fixture(offset_x: int = 30, piece_x0: int = 1):
 
 
 class CloudExchangeAndSliderTests(unittest.TestCase):
+    def test_classify_marks_click_type_tasks_executable(self):
+        row = classify_task(
+            {'id': 777, 'name': '浏览云盘活动页', 'state': 'WAIT', 'currstep': 0,
+             'stepTypeSet': ['click'], 'button': {}},
+            device_ready=True,
+        )
+        self.assertEqual(row['category'], 'executable')
+        excluded = classify_task(
+            {'id': 778, 'name': '随便看看', 'state': 'WAIT', 'currstep': 0,
+             'stepTypeSet': ['openapp'], 'button': {}},
+            device_ready=True,
+        )
+        self.assertEqual(excluded['category'], 'excluded')
+
+    def test_exchange_products_and_per_account_targets(self):
+        class FakeExchangeActivity:
+            user_agent = 'UA'
+            device_id = ''
+
+            @contextmanager
+            def connect(self):
+                yield self
+
+            def exchange_list(self):
+                return [
+                    {'prizeId': 2, 'prizeName': '已抢光券', 'remain': 0, 'groupId': '16'},
+                    {'prizeId': 261208001, 'prizeName': '2GB全国流量日包', 'remain': 9, 'groupId': '15'},
+                ]
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        storage = DatabaseLoginStorage(
+            Path(temp.name) / 'state.sqlite3',
+            protect=lambda v: b'enc:' + v,
+            unprotect=lambda v: v.removeprefix(b'enc:'),
+        )
+        accounts = [
+            {'id': 'acc-1', 'name': '主号', 'status': 'active'},
+            {'id': 'acc-2', 'name': '备号', 'status': 'active'},
+        ]
+        scheduler = CloudTasksScheduler(
+            lambda: accounts,
+            lambda _lid, _dev: FakeExchangeActivity(),
+            None,
+            None,
+            storage,
+        )
+        self.addCleanup(scheduler.shutdown)
+
+        products = scheduler.exchange_products('acc-1')
+        self.assertEqual(products['in_stock'], 1)
+        self.assertEqual(products['items'][0]['prizeId'], 261208001)  # 有库存的排前面
+        self.assertEqual(products['selected'], [])
+
+        saved = scheduler.set_exchange_targets('acc-1', ['261208001'])
+        self.assertEqual(saved['prizes'], ['261208001'])
+        self.assertEqual(scheduler._exchange_prizes_for('acc-1'), [261208001])
+        self.assertEqual(scheduler._exchange_prizes_for('acc-2'), [])  # 其他账号不受影响
+        with self.assertRaises(CheckinError):
+            scheduler.set_exchange_targets('acc-1', ['abc'])
+        with self.assertRaises(CheckinError):
+            scheduler.set_exchange_targets('missing', ['1'])
+
     def test_slide_offset_matches_synthetic_piece(self):
         puzzle, picture = _slide_fixture(offset_x=30, piece_x0=1)
         self.assertEqual(slide_offset(puzzle, picture), 29)  # bestX(30) - pieceX0(1)
