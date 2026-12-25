@@ -404,11 +404,41 @@ class CloudActivityClient:
                     remain = int(row.get('dailyRemainderCount') or 0)
                 except (TypeError, ValueError):
                     remain = 0
+                try:
+                    cost = int(row.get('pOrder') or 0)
+                except (TypeError, ValueError):
+                    cost = 0
+                try:
+                    daily_count = int(row.get('dailyCount') or 0)
+                except (TypeError, ValueError):
+                    daily_count = 0
+                try:
+                    min_remain = int(row.get('minRemainderCount') or 0)
+                except (TypeError, ValueError):
+                    min_remain = remain
+                next_status = row.get('nextTimeStatus')
+                try:
+                    next_status = int(next_status or 0)
+                except (TypeError, ValueError):
+                    next_status = 0
+                next_time = ''
+                if next_status == 1 and row.get('hour') is not None:
+                    try:
+                        next_time = f"{int(row.get('hour') or 0):02d}:{int(row.get('minute') or 0):02d}"
+                    except (TypeError, ValueError):
+                        next_time = ''
                 items.append({
                     'prizeId': row.get('prizeId'),
                     'prizeName': str(row.get('prizeName') or ''),
                     'remain': remain,
                     'groupId': str(group),
+                    'cost': cost,
+                    'dailyCount': daily_count,
+                    'minRemainder': min_remain,
+                    'nextTime': next_time,
+                    'nextTimeStatus': next_status,
+                    'limit': row.get('limit') if type(row.get('limit')) is int else None,
+                    'updateTime': str(row.get('updateTime') or ''),
                 })
         return items
 
