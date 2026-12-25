@@ -15,7 +15,9 @@ from workspace.feature_runtime import bind_regular_executor, feature_running, sh
 from workspace.http_transport import RequestException
 
 from .activity import (
+    AUTOMATED_TASK_IDS,
     CLAIM_ACTIONS,
+    CLOUD_DEPENDENCY_EXCLUSIONS,
     H5_TASK_IDS,
     button_action,
     classify_task,
@@ -145,7 +147,7 @@ class CloudTasksScheduler:
             'journals': {},
             'automatic': {},
             'task_620_suppressed': {},
-        }
+            'exchange_targets': {},        }
         if storage is not None:
             try:
                 saved = storage.load_activity_data(SCOPE)
@@ -161,6 +163,7 @@ class CloudTasksScheduler:
                         ('journals', {}),
                         ('automatic', {}),
                         ('task_620_suppressed', {}),
+                        ('exchange_targets', {}),
                     ):
                         saved.setdefault(key, default)
                     if any(not isinstance(saved.get(k), dict) for k in self.data):
@@ -1051,7 +1054,93 @@ class CloudTasksScheduler:
                     self._change(lambda data: data['task_620_suppressed'].__setitem__(login_id, today))
                 failures.append(f'H5 任务 {tid}：{error}')
 
+        # 通用点击型任务（stepTypeSet 含 click 且 currstep=0）：用 key=task 点击，和旧脚本一致
+        clicked_ids: list[int] = []
+        for task in raw_tasks:
+            tid = task.get('id')
+            if tid in AUTOMATED_TASK_IDS or tid in CLOUD_DEPENDENCY_EXCLUSIONS:
+                continue
+            if task_done(task) or button_action(task) in CLAIM_ACTIONS:
+                continue
+            if 'click' not in (task.get('stepTypeSet') or ()) or task.get('currstep', 0) != 0:
+                continue
+            name = task_name(task)
+            if re.search(r'邀请|好友助力|实际充值|充值满|消费满|购买会员|开通会员', name) and not re.search(r'浏览|查询|了解', name):
+                continue
+            try:
+                self._register_task(client, task)
+                clicked_ids.append(tid)
+            except CheckinError as error:
+                failures.append(f'点击任务 {tid}（{name}）：{error}')
+        if clicked_ids:
+            if client.device_id:
+                client.initialize_tasks()
+            raw_tasks = self._await_clicked(client, clicked_ids)
+            state, _ = client.state()
+            confirmed = sum(
+                1 for t in raw_tasks
+                if t['id'] in clicked_ids and (task_done(t) or button_action(t) in CLAIM_ACTIONS)
+            )
+            completed_now += confirmed
+            self._record(
+                login_id, 'completed',
+                f'点击型任务：共点击 {len(clicked_ids)} 项，服务端确认 {confirmed} 项。',
+            )
+
+        undone = [t for t in raw_tasks if not task_done(t) and button_action(t) not in CLAIM_ACTIONS]
+        if undone:
+            names = '、'.join(f"{t['id']} {task_name(t)[:16]}" for t in undone[:12])
+            more = ' …' if len(undone) > 12 else ''
+            self._record(login_id, 'completed', f'未完成任务 {len(undone)} 项：{names}{more}')
+
         return state, raw_tasks, failures, completed_now
+
+    def _await_clicked(self, client, ids: list[int], attempts: int = 3) -> list[dict]:
+        tasks: list[dict] = []
+        for idx in range(attempts):
+            tasks = client.tasks()
+            pending = [
+                t for t in tasks
+                if t['id'] in ids and not task_done(t) and button_action(t) not in CLAIM_ACTIONS
+            ]
+            if not pending or idx + 1 == attempts:
+                break
+            if self.wait_fn(1.5):
+                break
+        return tasks
+
+    def _exchange_prizes_for(self, login_id: str, cfg: dict | None = None) -> list[int]:
+        overrides = self.data.get('exchange_targets', {}).get(login_id)
+        raw = overrides if overrides else (cfg or _normalize_settings(self.data.get('settings'))).get('exchange_prizes', '')
+        if isinstance(raw, list):
+            return [int(p) for p in raw if str(p).isdigit()]
+        return [int(p) for p in str(raw or '').split(',') if str(p).strip().isdigit()]
+
+    def set_exchange_targets(self, login_id: str, prizes) -> dict:
+        """按账号保存抢兑商品 ID（最多 10 个，空列表 = 只查商品清单）。"""
+        if not isinstance(prizes, list) or len(prizes) > 10 or any(not str(p).strip().isdigit() for p in prizes):
+            raise CheckinError('请选择最多 10 个商品后再保存。', 'INVALID_OPERATION', 400)
+        if not any(a['id'] == login_id for a in self.accounts()):
+            raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
+        cleaned = [str(int(p)) for p in prizes]
+        self._change(lambda data: data['exchange_targets'].__setitem__(login_id, cleaned))
+        return {'message': '已保存该账号的抢兑商品：' + ('、'.join(cleaned) or '（空，仅查清单）'), 'prizes': cleaned}
+
+    def exchange_products(self, login_id: str) -> dict:
+        """拉官方云朵兑换商品清单（给页面选择用）。"""
+        if self.load_error:
+            raise CheckinError(self.load_error, 'STORAGE_ERROR', 500)
+        if not any(a['id'] == login_id for a in self.accounts()):
+            raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
+        device = self.get_device(login_id)
+        with self.activity_factory(login_id, device).connect() as client:
+            items = client.exchange_list()
+        items.sort(key=lambda it: (-it['remain'], str(it['prizeId'])))
+        return {
+            'items': items,
+            'in_stock': sum(1 for it in items if it['remain'] > 0),
+            'selected': self._exchange_prizes_for(login_id),
+        }
 
     def _exchange_one(self, client, login_id: str, item: dict, warmed_offset: int | None) -> bool:
         label = item['prizeName'] or str(item['prizeId'])
@@ -1085,7 +1174,7 @@ class CloudTasksScheduler:
     def _work_exchange(self, login_id: str, automatic: bool = False) -> None:
         """云朵商品抢兑（接口与流程来自 ydyp.js）：查库存 → 预热滑块 → 等到整点 → exchangeV3。"""
         cfg = _normalize_settings(self.data.get('settings'))
-        prize_ids = [int(p) for p in str(cfg.get('exchange_prizes') or '').split(',') if p.strip().isdigit()]
+        prize_ids = self._exchange_prizes_for(login_id, cfg)
         try:
             device = self.get_device(login_id)
             with self.activity_factory(login_id, device).connect() as client:
@@ -1302,7 +1391,7 @@ class CloudTasksScheduler:
             self.queue(lid, 'all', automatic=True)
 
         # 云朵抢兑预热：整点（0/10/16）前 3 分钟内自动查库存 + 识别滑块，整点一发
-        if cfg.get('exchange_auto') and cfg.get('exchange_prizes'):
+        if cfg.get('exchange_auto'):
             slot = _next_exchange_slot(now)
             if 0 <= (slot - now).total_seconds() <= EXCHANGE_PREHEAT_SECONDS:
                 key = f'exchange-preheat:{slot:%Y%m%d%H}'
@@ -1310,6 +1399,8 @@ class CloudTasksScheduler:
                     if account['status'] != 'active':
                         continue
                     lid = account['id']
+                    if not self._exchange_prizes_for(lid, cfg):
+                        continue
                     if not self.create_journal(lid, key, {'slot': slot.isoformat()}):
                         continue
                     self.queue(lid, 'exchange', automatic=True)
@@ -1336,7 +1427,7 @@ class CloudTasksScheduler:
             self.cancelled.add(login_id)
 
         def edit(data):
-            for field in ('devices', 'observations', 'records', 'pending', 'journals', 'automatic', 'task_620_suppressed'):
+            for field in ('devices', 'observations', 'records', 'pending', 'journals', 'automatic', 'task_620_suppressed', 'exchange_targets'):
                 data[field].pop(login_id, None)
 
         self._change(edit)
