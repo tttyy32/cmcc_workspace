@@ -147,6 +147,25 @@ def register(app, credentials, accounts, storage):
             raise CheckinError('请选择共享账号与有效操作。', 'INVALID_OPERATION', 400)
         return jsonify(controller.scheduler.queue(payload.get('id'), payload['kind']))
 
+    @blueprint.get('/api/cloud-tasks/exchange-products')
+    def exchange_products():
+        login_id = request.args.get('id') or ''
+        if not login_id:
+            raise CheckinError('请选择共享账号后再查看云朵兑换商品。', 'INVALID_OPERATION', 400)
+        return jsonify(controller.scheduler.exchange_products(login_id))
+
+    @blueprint.post('/api/cloud-tasks/exchange-targets')
+    def exchange_targets():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get('id'), str) or not payload['id']:
+            raise CheckinError('请选择共享账号后再保存抢兑商品。', 'INVALID_OPERATION', 400)
+        prizes = payload.get('prizes')
+        if prizes is None:
+            prizes = []
+        if isinstance(prizes, str):
+            prizes = [p.strip() for p in prizes.replace('，', ',').split(',') if p.strip()]
+        return jsonify(controller.scheduler.set_exchange_targets(payload['id'], prizes))
+
     @blueprint.post('/api/cloud-tasks/settings')
     def settings():
         return jsonify(controller.scheduler.settings(request.get_json(silent=True)))
