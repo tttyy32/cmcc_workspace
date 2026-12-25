@@ -360,8 +360,10 @@
 
   const settingsDialog = $('cloud-settings');
   const surveyDialog = $('cloud-survey');
+  const exchangeDialog = $('cloud-exchange');
   attachLightDismissFallback(settingsDialog);
   attachLightDismissFallback(surveyDialog);
+  attachLightDismissFallback(exchangeDialog);
 
   function renderSurveyForm(schema) {
     const q1 = schema.questions[0];
@@ -482,8 +484,59 @@
   $('cloud-tasks-btn').addEventListener('click', () => void run('tasks', false));
   $('cloud-run-one').addEventListener('click', () => void run('all', false));
   $('cloud-522-btn').addEventListener('click', () => void run('task_522', false));
-  $('cloud-exchange-btn').addEventListener('click', () => void run('exchange', false));
+  $('cloud-exchange-btn').addEventListener('click', () => void openExchangeDialog());
   $('cloud-all').addEventListener('click', () => void run('all', true));
+
+  async function openExchangeDialog() {
+    if (!selected) return;
+    $('cloud-exchange-error').textContent = '';
+    $('cloud-exchange-note').textContent = '正在拉取官方云朵兑换商品清单…';
+    $('cloud-exchange-list').replaceChildren();
+    $('cloud-exchange-save').disabled = true;
+    exchangeDialog.showModal();
+    try {
+      const data = await api('/exchange-products?id=' + encodeURIComponent(selected));
+      const items = data.items || [];
+      const chosen = new Set((data.selected || []).map(String));
+      $('cloud-exchange-note').textContent =
+        `共 ${items.length} 个商品，今日有库存 ${data.in_stock} 个；勾选要抢的（最多 10 个），仅对当前账号生效。`;
+      $('cloud-exchange-list').replaceChildren(
+        ...items.map(item => {
+          const id = String(item.prizeId);
+          const label = node('label', item.remain ? 'cloud-check-item' : 'cloud-check-item cloud-muted');
+          const input = document.createElement('input');
+          input.type = 'checkbox';
+          input.value = id;
+          input.checked = chosen.has(id);
+          input.dataset.exchangeItem = '1';
+          label.append(input, node('span', '', `${item.prizeName || '未命名'}（ID ${id}，今日余 ${item.remain}）`));
+          return label;
+        })
+      );
+      $('cloud-exchange-save').disabled = !items.length;
+    } catch (error) {
+      $('cloud-exchange-note').textContent = '';
+      $('cloud-exchange-error').textContent = error.message;
+    }
+  }
+
+  $('cloud-exchange-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = $('cloud-exchange-save');
+    button.disabled = true;
+    try {
+      const prizes = [...$('cloud-exchange-list').querySelectorAll('input[data-exchange-item]:checked')]
+        .map(input => input.value);
+      const saved = await api('/exchange-targets', { id: selected, prizes });
+      exchangeDialog.close();
+      feedback(saved.message || '已保存抢兑商品。');
+      await run('exchange', false);
+    } catch (error) {
+      $('cloud-exchange-error').textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   $('cloud-settings-open').addEventListener('click', () => {
     const cfg = { ...DEFAULT_SETTINGS, ...(model.settings || {}) };
