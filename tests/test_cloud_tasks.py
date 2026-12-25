@@ -931,8 +931,9 @@ class CloudExchangeAndSliderTests(unittest.TestCase):
         self.assertEqual(products['items'][0]['prizeId'], 261208001)  # 有库存的排前面
         self.assertEqual(products['selected'], [])
 
-        saved = scheduler.set_exchange_targets('acc-1', ['261208001'])
+        saved = scheduler.set_exchange_targets('acc-1', ['261208001'], auto=True)
         self.assertEqual(saved['prizes'], ['261208001'])
+        self.assertTrue(scheduler.data['settings']['exchange_auto'])
         self.assertEqual(scheduler._exchange_prizes_for('acc-1'), [261208001])
         self.assertEqual(scheduler._exchange_prizes_for('acc-2'), [])  # 其他账号不受影响
         with self.assertRaises(CheckinError):
@@ -1000,8 +1001,8 @@ class CloudExchangeAndSliderTests(unittest.TestCase):
         scheduler._work_exchange('acc-1')
         messages = [row['message'] for row in scheduler.data['records']['acc-1']]
         self.assertTrue(any('云朵兑换商品共 2 个' in m for m in messages))
-        self.assertTrue(any('261208001 2GB全国流量日包(余10)' in m for m in messages))
-        self.assertTrue(any('留空' not in m and '自动设置' in m for m in messages))
+        self.assertTrue(any('261208001 2GB全国流量日包/余10' in m for m in messages))
+        self.assertTrue(any('云朵抢兑 / 查商品' in m for m in messages))
         self.assertEqual(exchanged, [])
 
         # 设置商品 ID 后：预热滑块 → 等到 16:00 → 对 261208001 发 exchangeV3，已抢光的跳过
