@@ -164,7 +164,9 @@ def register(app, credentials, accounts, storage):
             prizes = []
         if isinstance(prizes, str):
             prizes = [p.strip() for p in prizes.replace('，', ',').split(',') if p.strip()]
-        return jsonify(controller.scheduler.set_exchange_targets(payload['id'], prizes))
+        return jsonify(controller.scheduler.set_exchange_targets(
+            payload['id'], prizes, payload['auto'] if type(payload.get('auto')) is bool else None
+        ))
 
     @blueprint.post('/api/cloud-tasks/settings')
     def settings():
