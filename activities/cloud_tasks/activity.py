@@ -352,6 +352,131 @@ class CloudActivityClient:
     def _request(self, method: str, path: str, payload=None, *, headers=None) -> dict:
         return self._raw_request(self.session, method, path, payload, headers=headers)
 
+    def _business_call(self, method: str, path: str, payload=None) -> dict:
+        """原样返回官方 JSON（不把业务 code!=0 当异常），给抢兑/奖励类接口看 msg 用。"""
+        if not feature_running():
+            raise CheckinError('云盘任务已停止。', 'STOPPED', 409)
+        options = {'headers': dict(self.session.headers), 'timeout': (10, 25), 'allow_redirects': False}
+        if method == 'GET':
+            options['params'] = payload or {}
+        else:
+            options['json'] = payload or {}
+        try:
+            response = self.session.request(method, BASE + path, **options)
+        except RequestException as error:
+            raise CheckinError(f'云盘接口连接中断（{path}）。', 'UPSTREAM_NETWORK', 502) from error
+        if response.status_code != 200:
+            raise CheckinError(f'云盘接口 HTTP {response.status_code}。', 'UPSTREAM_REJECTED', 409)
+        try:
+            result = response.json()
+        except (ValueError, TypeError) as error:
+            raise CheckinError('云盘返回非 JSON。', 'UPSTREAM_FORMAT', 409) from error
+        if not isinstance(result, dict):
+            raise CheckinError('云盘响应必须为 JSON 对象。', 'UPSTREAM_FORMAT', 409)
+        return result
+
+    # ---- 云朵兑换/抢兑 + 签到附属奖励（接口与字段来自 TomCatXue/MyCookieCenter 的 ydyp.js） ----
+    EXCHANGE_LIST_PATH = '/ycloud/signin/page/exchangeList'
+    EXCHANGE_PATH = '/ycloud/signin/page/exchangeV3'
+    SLIDE_PATH = '/ycloud/auth-service/slide/getSlide'
+    EXCHANGE_CLIENT_VERSION = '13.0.0'
+
+    def exchange_list(self) -> list[dict]:
+        data = self._business_call('GET', self.EXCHANGE_LIST_PATH, {
+            'client': 'app', 'clientVersion': self.EXCHANGE_CLIENT_VERSION,
+        })
+        if data.get('code') != 0 or not isinstance(data.get('result'), dict):
+            raise CheckinError(f'查询云朵兑换商品失败（{data.get("msg") or data.get("code")}）。', 'UPSTREAM_REJECTED', 409)
+        items: list[dict] = []
+        for group, rows in data['result'].items():
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict) or row.get('prizeId') is None:
+                    continue
+                try:
+                    remain = int(row.get('dailyRemainderCount') or 0)
+                except (TypeError, ValueError):
+                    remain = 0
+                items.append({
+                    'prizeId': row.get('prizeId'),
+                    'prizeName': str(row.get('prizeName') or ''),
+                    'remain': remain,
+                    'groupId': str(group),
+                })
+        return items
+
+    def exchange_slide(self) -> dict:
+        data = self._business_call('POST', self.SLIDE_PATH, {})
+        result = data.get('result') if isinstance(data, dict) else None
+        if data.get('code') != 0 or not isinstance(result, dict):
+            raise CheckinError(f'获取抢兑滑块失败（{data.get("msg") or data.get("code")}）。', 'UPSTREAM_REJECTED', 409)
+        puzzle, picture = result.get('puzzle'), result.get('picture')
+        if not isinstance(puzzle, str) or not isinstance(picture, str) or not puzzle or not picture:
+            raise CheckinError('抢兑滑块响应缺少图片。', 'UPSTREAM_FORMAT', 409)
+        return {'puzzle': puzzle, 'picture': picture}
+
+    def exchange_prize(self, prize_id, offset: int) -> dict:
+        payload = {
+            'prizeId': int(prize_id),
+            'client': 'app',
+            'clientVersion': self.EXCHANGE_CLIENT_VERSION,
+            'puzzleOffset': int(offset),
+            'smsCode': '',
+            'deviceId': self.device_id,
+        }
+        return self._business_call('POST', self.EXCHANGE_PATH, payload)
+
+    def backup_gift(self) -> str:
+        """连续备份奖励（backupgift）：state==0 时领取，info 失败回退 caiyun 老域名。"""
+        info = None
+        for url in (BASE + '/market/backupgift/info', 'https://caiyun.feixin.10086.cn/market/backupgift/info'):
+            try:
+                response = self.session.get(url, headers=dict(self.session.headers), timeout=(10, 25), allow_redirects=False)
+                payload = response.json() if response.status_code == 200 else None
+            except (RequestException, ValueError):
+                payload = None
+            if isinstance(payload, dict) and payload.get('code') == 0:
+                info = payload
+                break
+        if not info:
+            return ''
+        result = info.get('result') if isinstance(info.get('result'), dict) else {}
+        state = result.get('state')
+        if state == 0:
+            data = self._business_call('GET', '/market/backupgift/receive')
+            if data.get('code') == 0:
+                return '连续备份奖励：已领取'
+            return f'连续备份奖励领取失败：{data.get("msg") or data.get("code")}'
+        if state == -1:
+            return '连续备份奖励：本月未备份，无奖励'
+        return ''
+
+    def revival_reward(self) -> str:
+        """复活卡补签奖励（receiveRevivalReward）：有奖励才返回文案。"""
+        data = self._business_call('POST', '/ycloud/signin/page/receiveRevivalReward', {})
+        if data.get('code') != 0:
+            return ''
+        result = data.get('result') if isinstance(data.get('result'), dict) else {}
+        try:
+            reward = int(result.get('rewardClouds') or 0)
+        except (TypeError, ValueError):
+            return ''
+        return f'复活卡：领取 {reward} 云朵' if reward > 0 else ''
+
+    def multiple_clouds(self) -> str:
+        """签到翻倍（multiple）：只读查询可领云朵数。"""
+        data = self._business_call('GET', '/ycloud/signin/page/multiple')
+        if data.get('code') != 0:
+            return ''
+        result = data.get('result') if isinstance(data.get('result'), dict) else {}
+        try:
+            count = int(result.get('cloudCount') or 0)
+        except (TypeError, ValueError):
+            return ''
+        return f'签到翻倍：可领 {count} 云朵' if count > 0 else ''
+
+
     def state(self) -> tuple[dict, bool]:
         data = self._request('GET', STATE_PATH, {'client': 'app'}).get('result')
         if not isinstance(data, dict) or not isinstance(data.get('cal'), list):
