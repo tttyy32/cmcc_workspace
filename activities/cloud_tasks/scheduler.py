@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta
+import random
 import re
 import time
 from threading import Event, RLock, Thread
@@ -24,6 +25,7 @@ from .activity import (
 )
 from .common import CREDENTIAL_SCOPES, SCOPE, CloudTaskUnavailable, clean_message, today_cn, valid_non_negative_int
 from .device import generate_device_profile, valid_device_profile
+from .slider import slide_offset
 from .h5_survey import CloudSurveyClient, validate_survey_answers
 
 SETTINGS = {
@@ -31,7 +33,11 @@ SETTINGS = {
     'run_time': '08:15:00',
     'enable_task_522': False,
     'enable_task_620': False,
+    'exchange_prizes': '',
+    'exchange_auto': False,
 }
+EXCHANGE_SLOT_HOURS = (0, 10, 16)
+EXCHANGE_PREHEAT_SECONDS = 180
 LOGIN_RETRY_CODES = frozenset({'APP_LOGIN_REQUIRED', 'CLOUD_LOGIN_REQUIRED'})
 _HHMMSS_RE = re.compile(r'^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$')
 
@@ -55,7 +61,23 @@ def _normalize_settings(raw: dict | None) -> dict:
         merged['enable_task_522'] = raw['enable_task_522']
     if isinstance(raw.get('enable_task_620'), bool):
         merged['enable_task_620'] = raw['enable_task_620']
+    prizes = raw.get('exchange_prizes')
+    if isinstance(prizes, str):
+        parts = [p.strip() for p in prizes.replace('，', ',').replace(' ', ',').split(',') if p.strip().isdigit()]
+        merged['exchange_prizes'] = ','.join(parts[:10])
+    if isinstance(raw.get('exchange_auto'), bool):
+        merged['exchange_auto'] = raw['exchange_auto']
     return merged
+
+
+def _next_exchange_slot(now: datetime) -> datetime:
+    """下一个云朵抢兑整点：10:00 / 16:00 / 次日 00:00（与 ydyp.js 的 slots [0,10,16] 一致）。"""
+    base = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    for hour in (10, 16, 24):
+        slot = base + timedelta(hours=hour)
+        if slot >= now:
+            return slot
+    return base + timedelta(days=1)
 
 
 def _parse_hms(now: datetime, value: str) -> datetime:
@@ -229,11 +251,25 @@ class CloudTasksScheduler:
         enable_620 = payload.get('enable_task_620', SETTINGS['enable_task_620'])
         if type(enable_522) is not bool or type(enable_620) is not bool:
             raise CheckinError('子任务开关必须为布尔值。', 'INVALID_SETTINGS', 400)
+        raw_prizes = payload.get('exchange_prizes', SETTINGS['exchange_prizes'])
+        if isinstance(raw_prizes, list):
+            raw_prizes = ','.join(str(x) for x in raw_prizes)
+        if not isinstance(raw_prizes, str):
+            raise CheckinError('抢兑商品 ID 必须是逗号分隔的数字。', 'INVALID_SETTINGS', 400)
+        parts = [p.strip() for p in raw_prizes.replace('，', ',').replace(' ', ',').split(',') if p.strip()]
+        if any(not p.isdigit() or len(p) > 12 for p in parts) or len(parts) > 10:
+            raise CheckinError('抢兑商品 ID 须为最多 10 个数字，英文逗号分隔（留空仅查询商品列表）。', 'INVALID_SETTINGS', 400)
+        exchange_prizes = ','.join(parts)
+        exchange_auto = payload.get('exchange_auto', SETTINGS['exchange_auto'])
+        if type(exchange_auto) is not bool:
+            raise CheckinError('抢兑自动预热开关必须为布尔值。', 'INVALID_SETTINGS', 400)
         updated = {
             'enabled': payload['enabled'],
             'run_time': run_time,
             'enable_task_522': enable_522,
             'enable_task_620': enable_620,
+            'exchange_prizes': exchange_prizes,
+            'exchange_auto': exchange_auto,
         }
         self._change(lambda data: data.update(settings=updated))
         return {'message': '设置已保存，覆盖全部有效共享账号。', 'settings': updated}
@@ -412,7 +448,7 @@ class CloudTasksScheduler:
     def queue(self, login_id: str | None = None, kind: str = 'refresh', *, automatic: bool = False) -> dict:
         if self.quit.is_set() or not feature_running():
             raise CheckinError('活动已停止。', 'STOPPED', 409)
-        if kind not in ('refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share'):
+        if kind not in ('refresh', 'device', 'sign', 'tasks', 'all', 'task_522', 'cleanup', 'reset_share', 'exchange'):
             raise CheckinError('不支持的操作类型。', 'INVALID_OPERATION', 400)
         known = self.accounts()
         if login_id is not None and not any(a['id'] == login_id for a in known):
@@ -435,6 +471,8 @@ class CloudTasksScheduler:
                     self.cancelled.discard(key)
             if kind == 'refresh':
                 self.read_executor.submit(self._refresh, key)
+            elif kind == 'exchange':
+                self.executor.submit(self._work_exchange, key, automatic)
             else:
                 self.executor.submit(self._work, key, kind, automatic)
             count += 1
@@ -447,6 +485,7 @@ class CloudTasksScheduler:
             'task_522': '已安排后台执行月度 100 文件核验/上传任务。',
             'cleanup': '已安排清理早于当日/当月的历史自检文件。',
             'reset_share': '已清除今日分享尝试记录，请重新执行任务 434。',
+            'exchange': '已安排云朵抢兑（先预热滑块与库存；未设商品 ID 时只列商品清单）。',
         }
         return {'queued': count, 'message': messages[kind]}
 
@@ -915,6 +954,21 @@ class CloudTasksScheduler:
             except Exception as error:
                 failures.append(f'139 邮箱月度任务：{_detail(error)}')
 
+        # 签到附属奖励：连续备份奖励 / 复活卡 / 签到翻倍（来自 ydyp.js）
+        for method_name, label in (
+            ('backup_gift', '连续备份奖励'),
+            ('revival_reward', '复活卡'),
+            ('multiple_clouds', '签到翻倍'),
+        ):
+            if not hasattr(client, method_name):
+                continue
+            try:
+                message = getattr(client, method_name)()
+                if message:
+                    self._record(login_id, 'completed', message)
+            except Exception as error:
+                failures.append(f'{label}：{_detail(error)}')
+
         # 许愿赢好礼（国家活动页 ycloud/makewish）
         if hasattr(client, 'make_wish'):
             try:
@@ -998,6 +1052,100 @@ class CloudTasksScheduler:
                 failures.append(f'H5 任务 {tid}：{error}')
 
         return state, raw_tasks, failures, completed_now
+
+    def _exchange_one(self, client, login_id: str, item: dict, warmed_offset: int | None) -> bool:
+        label = item['prizeName'] or str(item['prizeId'])
+        offset = warmed_offset
+        for attempt in range(1, 5):
+            if offset is None:
+                try:
+                    slide = client.exchange_slide()
+                    offset = slide_offset(slide['puzzle'], slide['picture'])
+                except CheckinError as error:
+                    self._record(login_id, 'warning', f'抢兑 {label}：获取滑块失败（{error}）')
+                    offset = None
+                if offset is None:
+                    self.wait_fn(0.9)
+                    continue
+            use = max(0, offset + random.randint(-2, 2))
+            data = client.exchange_prize(item['prizeId'], use)
+            if data.get('code') == 0:
+                prize = (data.get('result') or {}).get('prizeName') if isinstance(data.get('result'), dict) else ''
+                self._record(login_id, 'completed', f'云朵抢兑成功：{prize or label}')
+                return True
+            msg = str(data.get('msg') or data.get('message') or '接口未确认')
+            self._record(login_id, 'warning', f'抢兑 {label} 失败（第 {attempt}/4 次，offset={use}）：{msg}')
+            if not re.search(r'验证|滑块|puzzle', msg, re.I):
+                return False
+            offset = None
+            self.wait_fn(0.9)
+        self._record(login_id, 'error', f'抢兑 {label} 放弃：连续 4 次未通过')
+        return False
+
+    def _work_exchange(self, login_id: str, automatic: bool = False) -> None:
+        """云朵商品抢兑（接口与流程来自 ydyp.js）：查库存 → 预热滑块 → 等到整点 → exchangeV3。"""
+        cfg = _normalize_settings(self.data.get('settings'))
+        prize_ids = [int(p) for p in str(cfg.get('exchange_prizes') or '').split(',') if p.strip().isdigit()]
+        try:
+            device = self.get_device(login_id)
+            with self.activity_factory(login_id, device).connect() as client:
+                items = client.exchange_list()
+                in_stock = [it for it in items if it['remain'] > 0]
+                if not prize_ids:
+                    listing = '、'.join(
+                        f"{it['prizeId']} {it['prizeName']}(余{it['remain']})" for it in in_stock[:10]
+                    )
+                    self._record(
+                        login_id,
+                        'completed',
+                        f"云朵兑换商品共 {len(items)} 个，有库存 {len(in_stock)} 个：{listing or '无'}"
+                        "（在「自动设置」填商品 ID 后可自动抢兑）。",
+                    )
+                    return
+
+                target_ids = set(prize_ids)
+                targets = [it for it in items if int(it['prizeId']) in target_ids]
+                missing = target_ids - {int(it['prizeId']) for it in targets}
+                if missing:
+                    self._record(login_id, 'warning', f"抢兑商品不在当前列表：{','.join(str(m) for m in sorted(missing))}")
+                if not targets:
+                    return
+
+                warmed_offset = None
+                try:
+                    slide = client.exchange_slide()
+                    warmed_offset = slide_offset(slide['puzzle'], slide['picture'])
+                    if warmed_offset is not None:
+                        self._record(login_id, 'running', f'抢兑预热：滑块已识别 offset={warmed_offset}。')
+                    else:
+                        self._record(login_id, 'running', '抢兑预热：滑块识别失败，整点后重试。')
+                except CheckinError as error:
+                    self._record(login_id, 'running', f'抢兑预热：获取滑块失败（{error}），整点后重试。')
+
+                slot = _next_exchange_slot(self.now())
+                wait_seconds = (slot - self.now()).total_seconds()
+                if 0 < wait_seconds <= EXCHANGE_PREHEAT_SECONDS:
+                    self.wait_fn(wait_seconds)
+
+                exchanged = 0
+                skipped: list[str] = []
+                for item in targets:
+                    if item['remain'] <= 0:
+                        skipped.append(f"{item['prizeName']}(已抢光)")
+                        continue
+                    if self._exchange_one(client, login_id, item, warmed_offset):
+                        exchanged += 1
+                    self.wait_fn(random.uniform(2.0, 4.0))
+                summary = f'云朵抢兑完成：成功 {exchanged} 个'
+                if skipped:
+                    summary += '，跳过 ' + '、'.join(skipped)
+                self._record(login_id, 'completed' if exchanged else 'warning', summary)
+        except Exception as error:
+            self._record(login_id, 'error', f'云朵抢兑异常：{_detail(error)}', code='UNEXPECTED')
+        finally:
+            with self.lock:
+                self.running.discard(login_id)
+                self.submitting.discard(login_id)
 
     def _work(self, login_id: str, kind: str, automatic: bool) -> None:
         today = self.now().date().isoformat()
@@ -1152,6 +1300,19 @@ class CloudTasksScheduler:
                 if retry_at and now < datetime.fromisoformat(retry_at):
                     continue
             self.queue(lid, 'all', automatic=True)
+
+        # 云朵抢兑预热：整点（0/10/16）前 3 分钟内自动查库存 + 识别滑块，整点一发
+        if cfg.get('exchange_auto') and cfg.get('exchange_prizes'):
+            slot = _next_exchange_slot(now)
+            if 0 <= (slot - now).total_seconds() <= EXCHANGE_PREHEAT_SECONDS:
+                key = f'exchange-preheat:{slot:%Y%m%d%H}'
+                for account in self.accounts():
+                    if account['status'] != 'active':
+                        continue
+                    lid = account['id']
+                    if not self.create_journal(lid, key, {'slot': slot.isoformat()}):
+                        continue
+                    self.queue(lid, 'exchange', automatic=True)
 
     def login_restored(self, login_id: str) -> None:
         with self.lock:
