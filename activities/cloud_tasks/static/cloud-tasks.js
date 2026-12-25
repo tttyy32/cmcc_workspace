@@ -500,6 +500,7 @@
       const chosen = new Set((data.selected || []).map(String));
       $('cloud-exchange-note').textContent =
         `共 ${items.length} 个商品，今日有库存 ${data.in_stock} 个；勾选要抢的（最多 10 个），仅对当前账号生效。`;
+      $('cloud-exchange-auto-box').checked = Boolean((model.settings || {}).exchange_auto);
       $('cloud-exchange-list').replaceChildren(
         ...items.map(item => {
           const id = String(item.prizeId);
@@ -509,7 +510,18 @@
           input.value = id;
           input.checked = chosen.has(id);
           input.dataset.exchangeItem = '1';
-          label.append(input, node('span', '', `${item.prizeName || '未命名'}（ID ${id}，今日余 ${item.remain}）`));
+          const bits = [
+            item.prizeName || '未命名',
+            `需 ${item.cost || 0} 豆`,
+            item.nextTimeStatus === 1
+              ? `本场余 ${item.remain}/${item.dailyCount || 0}`
+              : `今日余 ${item.remain}/${item.dailyCount || 0}`,
+          ];
+          if (item.nextTime) bits.push(`下一场 ${item.nextTime} 开抢`);
+          if (item.limit === 1) bits.push('明日再来');
+          else if (item.limit === 2 || item.limit === 3) bits.push('已兑换');
+          else if (item.limit === 4) bits.push('下月再来');
+          label.append(input, node('span', '', `ID ${id} · ${bits.join(' · ')}`));
           return label;
         })
       );
@@ -527,7 +539,8 @@
     try {
       const prizes = [...$('cloud-exchange-list').querySelectorAll('input[data-exchange-item]:checked')]
         .map(input => input.value);
-      const saved = await api('/exchange-targets', { id: selected, prizes });
+      const auto = $('cloud-exchange-auto-box').checked;
+      const saved = await api('/exchange-targets', { id: selected, prizes, auto });
       exchangeDialog.close();
       feedback(saved.message || '已保存抢兑商品。');
       await run('exchange', false);
