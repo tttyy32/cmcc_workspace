@@ -135,6 +135,12 @@ def classify_task(
         row['reason'] = '已完成步骤，待领取 AI 豆奖励'
         return row
 
+    step_types = task.get('stepTypeSet') or ()
+    if tid not in AUTOMATED_TASK_IDS and 'click' in step_types and task.get('currstep', 0) == 0:
+        row['category'] = 'executable'
+        row['reason'] = '点击型任务（stepTypeSet 含 click），将用 key=task 点击完成'
+        return row
+
     if tid not in AUTOMATED_TASK_IDS:
         row['category'] = 'excluded'
         row['reason'] = '当前没有已接通的自动完成接口'
@@ -346,7 +352,7 @@ class CloudActivityClient:
                 raise CheckinError(f'云盘设备校验未通过（code={safe}），需要刷新设备档案。', 'DEVICE_REJECTED', 409)
             if auth_hint:
                 raise CheckinError(f'云盘会话需要恢复（code={safe}）。', 'CLOUD_LOGIN_REQUIRED', 401)
-            raise CheckinError(f'云盘请求未成功（code={safe}），请刷新登录或核对活动资格。', 'UPSTREAM_REJECTED', 409)
+            raise CheckinError(f'云盘请求未成功（code={safe}）{("：" + msg[:80]) if msg else ""}，请刷新登录或核对活动资格。', 'UPSTREAM_REJECTED', 409)
         return result
 
     def _request(self, method: str, path: str, payload=None, *, headers=None) -> dict:
