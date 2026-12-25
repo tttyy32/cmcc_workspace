@@ -1116,14 +1116,20 @@ class CloudTasksScheduler:
             return [int(p) for p in raw if str(p).isdigit()]
         return [int(p) for p in str(raw or '').split(',') if str(p).strip().isdigit()]
 
-    def set_exchange_targets(self, login_id: str, prizes) -> dict:
-        """按账号保存抢兑商品 ID（最多 10 个，空列表 = 只查商品清单）。"""
+    def set_exchange_targets(self, login_id: str, prizes, auto: bool | None = None) -> dict:
+        """按账号保存抢兑商品 ID（最多 10 个，空列表 = 只查商品清单）；auto 同时改全局自动预热开关。"""
         if not isinstance(prizes, list) or len(prizes) > 10 or any(not str(p).strip().isdigit() for p in prizes):
             raise CheckinError('请选择最多 10 个商品后再保存。', 'INVALID_OPERATION', 400)
         if not any(a['id'] == login_id for a in self.accounts()):
             raise CheckinError('请选择有效共享账号。', 'ACCOUNT_MISSING', 404)
         cleaned = [str(int(p)) for p in prizes]
-        self._change(lambda data: data['exchange_targets'].__setitem__(login_id, cleaned))
+
+        def edit(data):
+            data['exchange_targets'][login_id] = cleaned
+            if isinstance(auto, bool):
+                data['settings']['exchange_auto'] = auto
+
+        self._change(edit)
         return {'message': '已保存该账号的抢兑商品：' + ('、'.join(cleaned) or '（空，仅查清单）'), 'prizes': cleaned}
 
     def exchange_products(self, login_id: str) -> dict:
@@ -1181,14 +1187,21 @@ class CloudTasksScheduler:
                 items = client.exchange_list()
                 in_stock = [it for it in items if it['remain'] > 0]
                 if not prize_ids:
-                    listing = '、'.join(
-                        f"{it['prizeId']} {it['prizeName']}(余{it['remain']})" for it in in_stock[:10]
-                    )
+                    def describe(it):
+                        bits = [f"{it['prizeName']}"]
+                        if it.get('cost'):
+                            bits.append(f"{it['cost']}豆")
+                        bits.append(f"余{it['remain']}")
+                        if it.get('nextTime'):
+                            bits.append(f"{it['nextTime']}开抢")
+                        return f"{it['prizeId']} " + '/'.join(bits)
+
+                    listing = '、'.join(describe(it) for it in in_stock[:10])
                     self._record(
                         login_id,
                         'completed',
                         f"云朵兑换商品共 {len(items)} 个，有库存 {len(in_stock)} 个：{listing or '无'}"
-                        "（在「自动设置」填商品 ID 后可自动抢兑）。",
+                        "（在「云朵抢兑 / 查商品」里勾选即可）。",
                     )
                     return
 
