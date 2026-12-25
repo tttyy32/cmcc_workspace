@@ -191,5 +191,21 @@
     </footer>
   </form>
 </dialog>
+
+<dialog id="cloud-exchange" closedby="any" aria-labelledby="cloud-exchange-title">
+  <form id="cloud-exchange-form">
+    <header class="cloud-dialog-heading">
+      <h2 id="cloud-exchange-title">云朵抢兑商品 · 当前账号</h2>
+      <button type="button" class="close quiet" data-cloud-close="cloud-exchange" aria-label="关闭抢兑">×</button>
+    </header>
+    <p id="cloud-exchange-note" class="cloud-muted">正在拉取官方云朵兑换商品清单…</p>
+    <div id="cloud-exchange-list" class="cloud-check-grid"></div>
+    <p id="cloud-exchange-error" class="cloud-error" role="alert"></p>
+    <footer class="cloud-actions">
+      <button type="button" class="secondary" data-cloud-close="cloud-exchange">取消</button>
+      <button id="cloud-exchange-save" type="submit" class="primary">保存并开始抢兑</button>
+    </footer>
+  </form>
+</dialog>
 </body>
 </html>
