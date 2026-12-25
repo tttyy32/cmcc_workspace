@@ -18,6 +18,8 @@
     run_time: '08:15:00',
     enable_task_522: false,
     enable_task_620: false,
+    exchange_prizes: '',
+    exchange_auto: false,
   };
 
   let model = { accounts: [], settings: { ...DEFAULT_SETTINGS }, campaign: {}, warning: '' };
@@ -238,6 +240,7 @@
     $('cloud-sign-btn').disabled = busy || Boolean(obs?.today_signed);
     $('cloud-tasks-btn').disabled = busy;
     $('cloud-run-one').disabled = busy;
+    $('cloud-exchange-btn').disabled = busy;
     $('cloud-run-one').textContent = account?.running ? '执行中…' : '一键签到+任务';
     $('cloud-all').disabled = posting.has('all') || !model.accounts.some(a => a.status === 'active');
 
@@ -479,6 +482,7 @@
   $('cloud-tasks-btn').addEventListener('click', () => void run('tasks', false));
   $('cloud-run-one').addEventListener('click', () => void run('all', false));
   $('cloud-522-btn').addEventListener('click', () => void run('task_522', false));
+  $('cloud-exchange-btn').addEventListener('click', () => void run('exchange', false));
   $('cloud-all').addEventListener('click', () => void run('all', true));
 
   $('cloud-settings-open').addEventListener('click', () => {
@@ -487,6 +491,8 @@
     $('cloud-run-time').value = normalizeTimeHms(cfg.run_time);
     $('cloud-enable-522').checked = Boolean(cfg.enable_task_522);
     $('cloud-enable-620').checked = Boolean(cfg.enable_task_620);
+    $('cloud-exchange-prizes').value = cfg.exchange_prizes || '';
+    $('cloud-exchange-auto').checked = Boolean(cfg.exchange_auto);
     $('cloud-settings-error').textContent = '';
     settingsDialog.showModal();
   });
@@ -501,6 +507,8 @@
         run_time: normalizeTimeHms($('cloud-run-time').value),
         enable_task_522: $('cloud-enable-522').checked,
         enable_task_620: $('cloud-enable-620').checked,
+        exchange_prizes: $('cloud-exchange-prizes').value.trim(),
+        exchange_auto: $('cloud-exchange-auto').checked,
       });
       settingsDialog.close();
       feedback(result.message);
