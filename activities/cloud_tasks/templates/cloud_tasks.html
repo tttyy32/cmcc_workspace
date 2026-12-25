@@ -93,6 +93,7 @@
           </div>
           <div class="cloud-actions">
             <button id="cloud-522-btn" class="quiet" type="button" disabled hidden>后台执行 100 文件任务 (522)</button>
+            <button id="cloud-exchange-btn" class="quiet" type="button" disabled>云朵抢兑 / 查商品</button>
             <button id="cloud-survey-open" class="quiet" type="button" disabled hidden>填写调查问卷 (118)</button>
             <span id="cloud-task-count" class="count-chip">0/0</span>
           </div>
@@ -133,6 +134,14 @@
     <label class="cloud-toggle" for="cloud-enable-620">
       <span>启用访问全球通星动日任务（620，默认关闭，独立会话防冲突）</span>
       <input id="cloud-enable-620" type="checkbox" switch>
+    </label>
+    <label class="cloud-field" for="cloud-exchange-prizes">
+      云朵抢兑商品 ID · 英文逗号分隔（留空只列商品清单）
+      <input id="cloud-exchange-prizes" type="text" inputmode="numeric" placeholder="例如 261208001,251230014">
+    </label>
+    <label class="cloud-toggle" for="cloud-exchange-auto">
+      <span>整点前 3 分钟自动预热并抢兑（10:00 / 16:00 / 00:00）</span>
+      <input id="cloud-exchange-auto" type="checkbox" switch>
     </label>
     <p class="cloud-muted">每日自动任务默认覆盖全部有效共享账号；程序晚启动或账号恢复登录后将先核对官方进度再补做，已完成的不会重复提交。任务 118（调查问卷）须由账号本人在页面手动填答提交。</p>
     <p id="cloud-settings-error" class="cloud-error" role="alert"></p>
