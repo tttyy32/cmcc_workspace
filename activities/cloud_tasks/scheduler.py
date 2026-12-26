@@ -1253,6 +1253,9 @@ class CloudTasksScheduler:
         today = self.now().date().isoformat()
         cfg = _normalize_settings(self.data.get('settings'))
         try:
+            if automatic:
+                # 错开多账号同时开跑的时间，降低批量请求特征
+                self.wait_fn(random.uniform(2.0, 6.0))
             if kind == 'reset_share':
                 day = today.replace('-', '')
                 def drop_journal(data):
@@ -1330,11 +1333,20 @@ class CloudTasksScheduler:
                     summary += f' 部分未完成（{"；".join(all_failures[:3])}）。'
                 self._record(login_id, 'completed' if not all_failures else 'warning', summary)
 
+                # 风控拦截（官方 msg 带「风控」）：今天不再 15 分钟循环重试，并刷新一次设备档案供下次使用
+                risk_blocked = any('风控' in str(item) for item in all_failures)
+                if risk_blocked:
+                    try:
+                        self.ensure_device(login_id, force_refresh=True)
+                        self._record(login_id, 'running', '官方风控拦截：已刷新数美设备档案供下次使用，今天不再自动重试。')
+                    except Exception as error:
+                        self._record(login_id, 'running', f'官方风控拦截：刷新设备档案失败（{_detail(error)}），今天不再自动重试。')
+
                 if automatic:
-                    # Complete for today once signed and no recoverable failure remains (or bounded retries exhausted)
+                    # Complete for today once signed and no recoverable failure remains, risk-blocked, or retries exhausted
                     prev = self.data['automatic'].get(login_id, {})
                     failures_count = prev.get('failures', 0) + (1 if all_failures else 0) if prev.get('date') == today else (1 if all_failures else 0)
-                    done_today = (signed and not all_failures) or failures_count >= 3
+                    done_today = (signed and not all_failures) or failures_count >= 3 or risk_blocked
                     self._change(
                         lambda data: data['automatic'].__setitem__(
                             login_id,
